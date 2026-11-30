@@ -1,6 +1,10 @@
 "use client";
 import {useEffect,useState} from "react";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
+const configuredHealthWindow=Number(process.env.NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS??"90000");
+const HEALTH_STARTUP_TIMEOUT_MS=Number.isFinite(configuredHealthWindow)&&configuredHealthWindow>0?configuredHealthWindow:90000;
+const HEALTH_RETRY_INTERVAL_MS=3000;
+const HEALTH_REQUEST_TIMEOUT_MS=12000;
 type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;provider:string;blockers:string[];factors:Record<string,number>};
 type CryptoBacktest={symbol:string;provider:string;period:{start:string;end:string;calendar_days:number;candles_1h:number};metrics:{trades:number;winning_trades:number;losing_trades:number;win_rate_pct:number;net_pnl:number;net_return_pct:number;annualized_return_pct:number|null;profit_factor:number|null;expectancy_per_trade:number;average_r_multiple:number;max_drawdown_realized_pct:number;ending_equity:number;buy_and_hold_return_pct:number};trades:Array<{side:string;entry_time:number;exit_time:number;entry_price:number;exit_price:number;quantity:number;net_pnl:number;r_multiple:number;exit_reason:string}>;data_coverage_pct:Record<string,number>;assumptions:Record<string,any>;notice:string};
 type CryptoValidation={
@@ -34,13 +38,14 @@ export default function Home(){
   }finally{window.clearTimeout(timer)}
  }
  async function refreshHealth(){
-  setHealth("INICIANDO");setHealthMessage("Servicio iniciando… esperando respuesta de la API.");
-  const retryDelays=[0,3000,6000,9000];
+  setHealth("INICIANDO");
+  setHealthMessage(`Servicio iniciando… esperando respuesta (máximo ${Math.ceil(HEALTH_STARTUP_TIMEOUT_MS/1000)} s).`);
+  const deadline=Date.now()+HEALTH_STARTUP_TIMEOUT_MS;
   let lastError="No se recibió respuesta de la API.";
-  for(let attempt=0;attempt<retryDelays.length;attempt++){
-   if(retryDelays[attempt]) await new Promise(resolve=>window.setTimeout(resolve,retryDelays[attempt]));
+  while(Date.now()<deadline){
+   const remaining=deadline-Date.now();
    try{
-    const {response,data}=await fetchJson(API+"/health",12000);
+    const {response,data}=await fetchJson(API+"/health",Math.min(HEALTH_REQUEST_TIMEOUT_MS,remaining));
     if(!response.ok)throw new Error(`Health respondió HTTP ${response.status}.`);
     const apiStatus=data.api?.status||"OK";
     const market=data.market?.status||"DEGRADADO";
@@ -52,11 +57,15 @@ export default function Home(){
     return;
    }catch(e:any){
     lastError=e?.name==="AbortError"?"Tiempo de espera agotado al despertar el servicio.":(e.message||"Error de conexión.");
-    if(attempt<retryDelays.length-1)setHealthMessage("Servicio iniciando… reintentando conexión automáticamente.");
+    const waitMs=Math.min(HEALTH_RETRY_INTERVAL_MS,Math.max(0,deadline-Date.now()));
+    if(waitMs>0){
+     setHealthMessage(`INICIANDO: Render puede estar despertando el servicio. Reintento automático; ${Math.ceil((deadline-Date.now())/1000)} s restantes.`);
+     await new Promise(resolve=>window.setTimeout(resolve,waitMs));
+    }
    }
   }
   setHealth("CAIDO");setMarketStatus("DEGRADADO");
-  setHealthMessage(`API CAÍDA: no fue posible conectar después de varios intentos. ${lastError}`);
+  setHealthMessage(`API CAÍDA: no hubo respuesta dentro de la ventana de ${Math.ceil(HEALTH_STARTUP_TIMEOUT_MS/1000)} s. ${lastError}`);
  }
  async function refreshMarketHealth(){
   try{
