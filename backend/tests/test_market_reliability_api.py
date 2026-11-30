@@ -147,7 +147,7 @@ def test_scanner_limits_provider_concurrency(monkeypatch):
         return snapshot_for(symbol)
 
     monkeypatch.setattr(main, "fetch_snapshot", delayed)
-    monkeypatch.setattr(main, "SCAN_MAX_CONCURRENCY", 2)
+    monkeypatch.setattr(main, "_GLOBAL_SCAN_SEMAPHORE", threading.BoundedSemaphore(2))
     monkeypatch.setattr(main, "SCAN_ASSET_TIMEOUT_SECONDS", 2.0)
     response = TestClient(main.app).get("/scan?symbols=AAPL,MSFT,NVDA,AMZN")
 
