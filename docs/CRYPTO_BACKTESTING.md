@@ -10,6 +10,7 @@ Validate the LONG/SHORT/WAIT rule set against historical 1D, 4H and 1H crypto ca
 - Fallback order: Binance → OKX → Bybit.
 - One exchange must provide all three timeframes for each test. Data from different venues is never silently combined.
 - Pagination downloads the selected history; it does not rely on the 300-candle live-signal window.
+- An additional 220 calendar days of EMA200 warm-up data are downloaded before the requested evaluation window and excluded from P&L, trade count and Buy & Hold metrics.
 - Only completed candles are retained.
 - Minimum data coverage: 90% of expected bars per timeframe.
 - A provider attempt fails if any timeframe is incomplete or stale.
@@ -62,6 +63,7 @@ All six conditions must pass. Otherwise, WAIT. The six-condition confluence is n
 ## Metrics
 
 - Trade count, wins, losses and win rate.
+- Maximum drawdown is calculated on the realized equity curve at closed-trade boundaries. It does not include unrealized intratrade drawdown in this first release.
 - Net P&L and net return.
 - Annualized return (only when the tested history is at least 30 days).
 - Profit Factor (gross winning P&L / absolute gross losing P&L).
