@@ -14,6 +14,14 @@ services:
         value: https://toro-bravo-dashboard.onrender.com
       - key: PAPER_TRADING_ENABLED
         value: "false"
+      - key: MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS
+        value: "6.25"
+      - key: YAHOO_REQUEST_TIMEOUT_SECONDS
+        value: "4"
+      - key: CCXT_REQUEST_TIMEOUT_MS
+        value: "2500"
+      - key: MARKET_ORPHAN_DEGRADED_THRESHOLD
+        value: "0"
 
   - type: web
     name: toro-bravo-dashboard
