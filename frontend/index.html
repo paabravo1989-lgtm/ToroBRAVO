@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#080d18">
+  <meta name="description" content="TORO BRAVO INTELLIGENCE: análisis cuantitativo del mercado cripto.">
+  <title>TORO BRAVO INTELLIGENCE</title>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./config.js"></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <div class="ambient ambient-one"></div>
+  <div class="ambient ambient-two"></div>
+  <main class="shell">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="Toro Bravo Intelligence inicio">
+        <span class="brand-mark">TB</span>
+        <span><strong>TORO BRAVO</strong><small>INTELLIGENCE</small></span>
+      </a>
+      <div class="top-meta">
+        <span class="live-dot"></span>
+        <span>PUBLIC MARKET LAB</span>
+        <a href="https://github.com/paabravo1989-lgtm/ToroBRAVO" target="_blank" rel="noreferrer">GITHUB ↗</a>
+      </div>
+    </header>
+
+    <section class="hero">
+      <p class="eyebrow">CRYPTO QUANTITATIVE ANALYSIS · V0.1</p>
+      <h1>Lee el mercado.<br><span>Entiende la señal.</span></h1>
+      <p class="hero-copy">Datos de mercado, indicadores técnicos y una puntuación transparente. La IA explicará los resultados; los cálculos siempre pertenecen al motor cuantitativo.</p>
+    </section>
+
+    <section class="control-panel panel">
+      <div class="section-heading">
+        <div><span class="eyebrow">MARKET SCANNER</span><h2>Analizar mercado</h2></div>
+        <span class="paper-tag">SOLO ANÁLISIS · SIN ÓRDENES REALES</span>
+      </div>
+      <form id="analysis-form" class="controls">
+        <label class="field">
+          <span>PAR DE MERCADO</span>
+          <input id="symbol" value="BTC/USDT" maxlength="21" autocomplete="off" spellcheck="false">
+        </label>
+        <label class="field">
+          <span>TEMPORALIDAD</span>
+          <select id="timeframe">
+            <option value="1h">1 hora</option>
+            <option value="4h" selected>4 horas</option>
+            <option value="1d">1 día</option>
+            <option value="1w">1 semana</option>
+          </select>
+        </label>
+        <button id="analyze-button" type="submit"><span>Ejecutar análisis</span><b>↗</b></button>
+      </form>
+      <div id="connection-status" class="connection-status" role="status" aria-live="polite">
+        <span class="status-dot"></span><span id="status-text">Preparado para consultar el mercado</span>
+      </div>
+    </section>
+
+    <section class="results-section" aria-live="polite">
+      <div class="section-heading results-heading">
+        <div><span class="eyebrow">QUANTITATIVE ENGINE</span><h2>Lectura del mercado</h2></div>
+        <span id="market-label" class="market-label">BTC/USDT · 4H</span>
+      </div>
+
+      <div id="empty-state" class="empty-state panel">
+        <div class="empty-symbol">⌁</div>
+        <h3>Esperando datos de mercado</h3>
+        <p>Ejecuta el análisis para consultar datos públicos y calcular los indicadores.</p>
+      </div>
+
+      <div id="analysis-results" class="hidden">
+        <div class="metrics-grid">
+          <article class="metric-card score-card">
+            <div class="metric-label">ÍNDICE CUANTITATIVO <span>0—100</span></div>
+            <div class="score-line"><strong id="score-value">—</strong><span>/ 100</span></div>
+            <div class="score-track"><div id="score-bar" class="score-fill"></div></div>
+            <p id="score-caption" class="metric-foot">Puntuación heurística; no es una probabilidad.</p>
+          </article>
+          <article class="metric-card">
+            <div class="metric-label">ÚLTIMO CIERRE</div>
+            <strong id="last-price" class="metric-value">—</strong>
+            <p id="last-candle" class="metric-foot">—</p>
+          </article>
+          <article class="metric-card">
+            <div class="metric-label">RSI · 14</div>
+            <strong id="rsi-value" class="metric-value">—</strong>
+            <p class="metric-foot">Momentum relativo</p>
+          </article>
+          <article class="metric-card">
+            <div class="metric-label">VOLUMEN RELATIVO</div>
+            <strong id="relative-volume" class="metric-value">—</strong>
+            <p class="metric-foot">Última vela / promedio de 20</p>
+          </article>
+        </div>
+
+        <div class="detail-grid">
+          <article class="panel detail-card">
+            <div class="card-heading"><div><span class="eyebrow">TREND STRUCTURE</span><h3>Medias móviles</h3></div><span class="card-icon">↗</span></div>
+            <div class="indicator-list">
+              <div><span>EMA 9</span><strong id="ema-9">—</strong></div>
+              <div><span>EMA 21</span><strong id="ema-21">—</strong></div>
+              <div><span>EMA 50</span><strong id="ema-50">—</strong></div>
+              <div><span>EMA 200</span><strong id="ema-200">—</strong></div>
+            </div>
+          </article>
+          <article class="panel detail-card">
+            <div class="card-heading"><div><span class="eyebrow">MOMENTUM</span><h3>MACD · 12 / 26 / 9</h3></div><span class="card-icon">⌁</span></div>
+            <div class="macd-grid">
+              <div><span>LÍNEA</span><strong id="macd-line">—</strong></div>
+              <div><span>SEÑAL</span><strong id="macd-signal">—</strong></div>
+              <div><span>HISTOGRAMA</span><strong id="macd-hist">—</strong></div>
+            </div>
+            <p class="metric-foot">El histograma representa la diferencia entre MACD y su línea de señal.</p>
+          </article>
+        </div>
+
+        <article class="panel breakdown-card">
+          <div class="card-heading"><div><span class="eyebrow">SCORE TRANSPARENCY</span><h3>Desglose de puntuación</h3></div><span id="raw-score" class="raw-score">— / 80 pts</span></div>
+          <div id="breakdown-list" class="breakdown-list"></div>
+          <p class="score-note">El score combina reglas de tendencia, momentum y volumen. Es un índice heurístico experimental; no representa probabilidad de éxito, rendimiento futuro ni recomendación de inversión.</p>
+        </article>
+
+        <div class="source-line">
+          <span id="source-label">Fuente: Binance · datos públicos mediante CCXT</span>
+          <span id="candles-count">— velas analizadas</span>
+        </div>
+      </div>
+    </section>
+
+    <footer class="footer">
+      <div class="brand-footer">TORO BRAVO <span>INTELLIGENCE</span></div>
+      <p>Proyecto experimental de análisis cuantitativo. Sin ejecución de órdenes reales. No constituye asesoría financiera.</p>
+      <a href="https://github.com/paabravo1989-lgtm/ToroBRAVO" target="_blank" rel="noreferrer">Código fuente público en GitHub ↗</a>
+    </footer>
+  </main>
+</body>
+</html>
