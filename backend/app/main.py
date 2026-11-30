@@ -139,8 +139,15 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
                 def fetch_limited():
                     # The global semaphore is held by the worker thread until the
                     # blocking provider call really finishes, even after HTTP timeout.
-                    with _GLOBAL_SCAN_SEMAPHORE:
+                    # A timed-out worker waiting for a slot exits without later
+                    # starting an orphan provider request.
+                    acquired = _GLOBAL_SCAN_SEMAPHORE.acquire(timeout=SCAN_ASSET_TIMEOUT_SECONDS)
+                    if not acquired:
+                        raise TimeoutError("Timeout esperando un cupo de consulta del scanner")
+                    try:
                         return fetch_snapshot(inst.symbol)
+                    finally:
+                        _GLOBAL_SCAN_SEMAPHORE.release()
 
                 snapshot = await asyncio.wait_for(
                     asyncio.to_thread(fetch_limited),
