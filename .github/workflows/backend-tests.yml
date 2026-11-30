@@ -2,7 +2,7 @@ name: Backend tests
 
 on:
   push:
-    branches: [main, restore/toro-bravo-1.0.0]
+    branches: [main, restore/toro-bravo-1.0.0, feature/crypto-entry-exit-engine]
   pull_request:
     branches: [main]
 
