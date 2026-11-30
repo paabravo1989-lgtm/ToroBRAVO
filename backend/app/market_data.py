@@ -15,6 +15,8 @@ from .crypto_market import fetch_crypto_frames, TIMEFRAME_MS
 from .market_observability import record_provider_event, sanitize_log_text
 from .market_timeouts import (
     MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS,
+    MARKET_FETCH_RETRY_ATTEMPTS,
+    MARKET_FETCH_RETRY_BASE_SECONDS,
     YAHOO_REQUEST_TIMEOUT_SECONDS,
 )
 
@@ -234,8 +236,8 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
 
 # In-process TTL cache. Only validated successful snapshots enter this cache.
 _CACHE_TTL_SECONDS = max(0.0, float(os.getenv("MARKET_CACHE_TTL_SECONDS", "180")))
-_FETCH_RETRY_ATTEMPTS = max(1, int(os.getenv("MARKET_FETCH_RETRY_ATTEMPTS", "2")))
-_FETCH_RETRY_BASE_SECONDS = max(0.0, float(os.getenv("MARKET_FETCH_RETRY_BASE_SECONDS", "0.35")))
+_FETCH_RETRY_ATTEMPTS = MARKET_FETCH_RETRY_ATTEMPTS
+_FETCH_RETRY_BASE_SECONDS = MARKET_FETCH_RETRY_BASE_SECONDS
 _cache_lock = threading.RLock()
 _snapshot_cache: dict[str, tuple[float, MarketSnapshot]] = {}
 
