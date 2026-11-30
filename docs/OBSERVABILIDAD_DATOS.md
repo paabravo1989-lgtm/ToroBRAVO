@@ -41,8 +41,8 @@ Variables configurables (también listadas en `.env.example`):
 | `MARKET_FETCH_RETRY_ATTEMPTS` | 2 | Intentos totales por snapshot |
 | `MARKET_FETCH_RETRY_BASE_SECONDS` | 0.35 | Base exponencial de espera con jitter |
 | `YAHOO_REQUEST_TIMEOUT_SECONDS` | 12 | Timeout de histórico yfinance |
-| `SCAN_MAX_CONCURRENCY` | 4 | Máximo de activos consultados a la vez |
-| `SCAN_ASSET_TIMEOUT_SECONDS` | 30 | Límite por símbolo en la petición scanner |
+| `SCAN_MAX_CONCURRENCY` | 6 | Máximo de activos consultados a la vez |
+| `SCAN_ASSET_TIMEOUT_SECONDS` | 15 | Límite por símbolo en la petición scanner |
 
 La caché es deliberadamente local al proceso. No pretende compartir datos entre instancias ni ser una base histórica. Los errores no se convierten en cotizaciones ficticias.
 
