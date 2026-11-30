@@ -6,6 +6,7 @@ import random
 import re
 import threading
 import time
+from typing import Any
 
 import pandas as pd
 from .universe import UNIVERSE
@@ -329,19 +330,29 @@ def fetch_fundamentals(symbol: str) -> dict[str, Any]:
     return result
 
 
-# In-process TTL cache. Only validated successful snapshots enter this cache.
+# In-process snapshot cache. Stale entries are served while one background
+# refresh runs, but a refresh is scheduled only by an explicit scanner request.
 _CACHE_TTL_SECONDS = max(0.0, float(os.getenv("MARKET_CACHE_TTL_SECONDS", "180")))
+_CACHE_TTL_BY_HORIZON_SECONDS = {
+    "SWING": max(60.0, float(os.getenv("MARKET_CACHE_TTL_SWING_SECONDS", "300"))),
+    "MEDIUM": max(60.0, float(os.getenv("MARKET_CACHE_TTL_MEDIUM_SECONDS", "1800"))),
+    "LONG": max(60.0, float(os.getenv("MARKET_CACHE_TTL_LONG_SECONDS", "14400"))),
+}
+YAHOO_REQUEST_TIMEOUT_SECONDS = max(1.0, float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12")))
+YAHOO_HISTORY_LOOKBACK_DAYS = max(300, int(os.getenv("YAHOO_HISTORY_LOOKBACK_DAYS", "330")))
+YAHOO_INDICATOR_BARS = max(200, int(os.getenv("YAHOO_INDICATOR_BARS", "220")))
 _FETCH_RETRY_ATTEMPTS = max(1, int(os.getenv("MARKET_FETCH_RETRY_ATTEMPTS", "2")))
 _FETCH_RETRY_BASE_SECONDS = max(0.0, float(os.getenv("MARKET_FETCH_RETRY_BASE_SECONDS", "0.35")))
-_YAHOO_TIMEOUT_SECONDS = max(1.0, float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12")))
 _cache_lock = threading.RLock()
 _snapshot_cache: dict[str, tuple[float, MarketSnapshot]] = {}
+_snapshot_refreshing: set[str] = set()
 
 
 def clear_snapshot_cache() -> None:
     """Clear the process-local cache (also used by deterministic tests)."""
     with _cache_lock:
         _snapshot_cache.clear()
+        _snapshot_refreshing.clear()
 
 
 def _provider_for_symbol(symbol: str) -> str:
@@ -374,17 +385,97 @@ def _cache_provider(snapshot: MarketSnapshot) -> str:
     return _provider_for_symbol(snapshot.symbol)
 
 
-def fetch_snapshot(symbol: str) -> MarketSnapshot:
-    """Fetch a validated snapshot with TTL cache, bounded retries and telemetry."""
+def _cache_ttl_for_horizon(horizon: str) -> float:
+    return _CACHE_TTL_BY_HORIZON_SECONDS.get(str(horizon).upper(), _CACHE_TTL_BY_HORIZON_SECONDS["MEDIUM"])
+
+
+def snapshot_cache_state(symbol: str, horizon: str = "MEDIUM") -> dict[str, Any]:
     cache_key = symbol.strip().upper()
-    now = time.monotonic()
     with _cache_lock:
         cached = _snapshot_cache.get(cache_key)
-    if cached and now - cached[0] < _CACHE_TTL_SECONDS:
-        snapshot = cached[1]
+        refreshing = cache_key in _snapshot_refreshing
+    if not cached:
+        return {"cache_state": "MISS", "cache_age_seconds": None, "refreshing": False}
+    age = max(0.0, time.monotonic() - cached[0])
+    stale = age >= _cache_ttl_for_horizon(horizon)
+    return {
+        "cache_state": "STALE" if stale else "FRESH",
+        "cache_age_seconds": round(age, 1),
+        "refreshing": refreshing,
+    }
+
+
+def _refresh_snapshot_background(cache_key: str) -> None:
+    started = time.perf_counter()
+    try:
+        snapshot = _fetch_snapshot_uncached(cache_key)
+        with _cache_lock:
+            _snapshot_cache[cache_key] = (time.monotonic(), snapshot)
         record_provider_event(
-            provider=_cache_provider(snapshot), symbol=cache_key, latency_ms=0,
-            success=True, as_of=snapshot.as_of, cache_hit=True,
+            provider=_cache_provider(snapshot),
+            symbol=cache_key,
+            latency_ms=(time.perf_counter() - started) * 1000,
+            success=True,
+            as_of=snapshot.as_of,
+        )
+    except Exception as exc:
+        record_provider_event(
+            provider=_provider_for_symbol(cache_key),
+            symbol=cache_key,
+            latency_ms=(time.perf_counter() - started) * 1000,
+            success=False,
+            error=f"{type(exc).__name__}: {str(exc)[:240]}",
+            http_status=_extract_http_status(exc),
+        )
+    finally:
+        with _cache_lock:
+            _snapshot_refreshing.discard(cache_key)
+
+
+def _schedule_snapshot_refresh(cache_key: str) -> None:
+    with _cache_lock:
+        if cache_key in _snapshot_refreshing:
+            return
+        _snapshot_refreshing.add(cache_key)
+    worker = threading.Thread(
+        target=_refresh_snapshot_background,
+        args=(cache_key,),
+        name=f"market-refresh-{cache_key}",
+        daemon=True,
+    )
+    worker.start()
+
+
+def fetch_snapshot(symbol: str, horizon: str = "MEDIUM") -> MarketSnapshot:
+    """Fetch an on-demand snapshot with horizon TTL and stale-while-revalidate."""
+    cache_key = symbol.strip().upper()
+    now = time.monotonic()
+    ttl = _cache_ttl_for_horizon(horizon)
+    with _cache_lock:
+        cached = _snapshot_cache.get(cache_key)
+    if cached:
+        age = max(0.0, now - cached[0])
+        snapshot = cached[1]
+        if age < ttl:
+            record_provider_event(
+                provider=_cache_provider(snapshot),
+                symbol=cache_key,
+                latency_ms=0,
+                success=True,
+                as_of=snapshot.as_of,
+                cache_hit=True,
+            )
+            return snapshot
+        # The explicit scan request receives stale-but-last-valid data now;
+        # at most one background provider refresh is started for this symbol.
+        _schedule_snapshot_refresh(cache_key)
+        record_provider_event(
+            provider=_cache_provider(snapshot),
+            symbol=cache_key,
+            latency_ms=0,
+            success=True,
+            as_of=snapshot.as_of,
+            cache_hit=True,
         )
         return snapshot
 
@@ -396,31 +487,37 @@ def fetch_snapshot(symbol: str) -> MarketSnapshot:
         try:
             snapshot = _fetch_snapshot_uncached(cache_key)
             latency_ms = (time.perf_counter() - started) * 1000
-            actual_provider = _cache_provider(snapshot)
             with _cache_lock:
                 _snapshot_cache[cache_key] = (time.monotonic(), snapshot)
             record_provider_event(
-                provider=actual_provider, symbol=cache_key, latency_ms=latency_ms,
-                success=True, as_of=snapshot.as_of,
+                provider=_cache_provider(snapshot),
+                symbol=cache_key,
+                latency_ms=latency_ms,
+                success=True,
+                as_of=snapshot.as_of,
             )
             return snapshot
         except Exception as exc:
             last_error = exc
             latency_ms = (time.perf_counter() - started) * 1000
             http_status = _extract_http_status(exc)
-            # Crypto provider-level attempts are logged by crypto_market.py; do
-            # not misattribute a failed fallback chain to Binance alone.
             if provider_hint != "Binance":
                 record_provider_event(
-                    provider=provider_hint, symbol=cache_key, latency_ms=latency_ms,
-                    success=False, error=f"{type(exc).__name__}: {str(exc)[:240]}",
+                    provider=provider_hint,
+                    symbol=cache_key,
+                    latency_ms=latency_ms,
+                    success=False,
+                    error=f"{type(exc).__name__}: {str(exc)[:240]}",
                     http_status=http_status,
                 )
             else:
                 logger.warning(json.dumps({
-                    "event": "market_provider_chain_error", "provider": "CCXT public fallback chain",
-                    "symbol": cache_key, "latency_ms": round(latency_ms, 2),
-                    "http_status": http_status, "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"),
+                    "event": "market_provider_chain_error",
+                    "provider": "CCXT public fallback chain",
+                    "symbol": cache_key,
+                    "latency_ms": round(latency_ms, 2),
+                    "http_status": http_status,
+                    "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"),
                     "attempt": attempt,
                 }, ensure_ascii=False))
             if attempt < _FETCH_RETRY_ATTEMPTS:
