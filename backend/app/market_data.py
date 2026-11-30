@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 import json
 import logging
 import os
@@ -12,6 +12,7 @@ from .universe import UNIVERSE
 from .models import MarketSnapshot, AssetClass
 from .crypto_market import fetch_crypto_frames, TIMEFRAME_MS
 from .market_observability import record_provider_event, sanitize_log_text
+from .market_usage import estimate_request_bytes, record_provider_request
 
 def _last_num(series):
     try:
@@ -103,20 +104,106 @@ def _fetch_crypto_snapshot(inst) -> MarketSnapshot:
     )
 
 
+_YAHOO_REQUEST_CONTEXT = threading.local()
+_YAHOO_SESSION_LOCK = threading.RLock()
+
+
+def _install_yahoo_traffic_hook(ticker) -> None:
+    """Count yfinance HTTP calls at the shared session transport boundary."""
+    try:
+        session = ticker._data._session
+    except Exception:
+        return
+    with _YAHOO_SESSION_LOCK:
+        if getattr(session, "_toro_bravo_traffic_hook", False):
+            return
+        original_request = session.request
+
+        def measured_request(method, url, *args, **kwargs):
+            symbol = getattr(_YAHOO_REQUEST_CONTEXT, "current", None)
+            if not symbol:
+                return original_request(method, url, *args, **kwargs)
+            headers = kwargs.get("headers")
+            body = kwargs.get("data", kwargs.get("json"))
+            request_bytes = estimate_request_bytes(method, url, headers, body)
+            started = time.perf_counter()
+            response_bytes = 0
+            status = None
+            success = False
+            try:
+                response = original_request(method, url, *args, **kwargs)
+                status = getattr(response, "status_code", None)
+                content = getattr(response, "content", None)
+                if content is None:
+                    content = getattr(response, "text", "")
+                response_bytes = len(content if isinstance(content, bytes) else str(content).encode("utf-8"))
+                success = status is None or int(status) < 400
+                return response
+            except Exception as exc:
+                status = _extract_http_status(exc)
+                raise
+            finally:
+                record_provider_request(
+                    provider="Yahoo Finance",
+                    symbol=symbol,
+                    request_bytes_sent=request_bytes,
+                    response_bytes_received=response_bytes,
+                    latency_ms=(time.perf_counter() - started) * 1000,
+                    success=success,
+                    http_status=status,
+                )
+
+        session.request = measured_request
+        session._toro_bravo_traffic_hook = True
+
+
+def _yahoo_symbol_context(symbol: str):
+    class _Context:
+        def __enter__(self):
+            self.previous = getattr(_YAHOO_REQUEST_CONTEXT, "current", None)
+            _YAHOO_REQUEST_CONTEXT.current = symbol
+
+        def __exit__(self, exc_type, exc, tb):
+            _YAHOO_REQUEST_CONTEXT.current = self.previous
+
+    return _Context()
+
+
 def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
+    """Fetch only the daily OHLCV data required by the quantitative indicators."""
     inst = next((x for x in UNIVERSE if x.symbol.upper() == symbol.upper()), None)
     if inst is None:
         raise ValueError(f"Símbolo no incluido en el universo: {symbol}")
     if inst.asset_class == AssetClass.CRYPTO:
         return _fetch_crypto_snapshot(inst)
+
     try:
         import yfinance as yf
     except ImportError as exc:
-        raise RuntimeError('Falta instalar yfinance. Ejecuta: pip install -r requirements.txt') from exc
+        raise RuntimeError("Falta instalar yfinance. Ejecuta: pip install -r requirements.txt") from exc
+
     ticker = yf.Ticker(inst.symbol)
-    hist = ticker.history(period="1y", interval="1d", auto_adjust=True, timeout=float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12")))
+    _install_yahoo_traffic_hook(ticker)
+    start_date = (
+        datetime.now(timezone.utc) - timedelta(days=YAHOO_HISTORY_LOOKBACK_DAYS)
+    ).date().isoformat()
+    with _yahoo_symbol_context(inst.symbol):
+        hist = ticker.history(
+            start=start_date,
+            interval="1d",
+            auto_adjust=True,
+            timeout=YAHOO_REQUEST_TIMEOUT_SECONDS,
+        )
+
     if hist is None or hist.empty or "Close" not in hist:
         raise RuntimeError(f"El proveedor no devolvió histórico para {symbol}")
+    # 220 observations cover SMA200 plus a 20-bar buffer for other factors.
+    hist = hist.tail(YAHOO_INDICATOR_BARS)
+    if len(hist) < 200:
+        raise RuntimeError(
+            f"Histórico insuficiente para SMA200: {len(hist)} barras; se requieren 200."
+        )
+
     close = hist["Close"].dropna()
     volume = hist["Volume"].dropna() if "Volume" in hist else pd.Series(dtype=float)
     price = float(close.iloc[-1])
@@ -125,8 +212,8 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
     ema50 = _last_num(close.ewm(span=50, adjust=False).mean())
     sma200 = _last_num(close.rolling(200).mean())
     delta = close.diff()
-    gain = delta.clip(lower=0).ewm(alpha=1/14, adjust=False).mean()
-    loss = (-delta.clip(upper=0)).ewm(alpha=1/14, adjust=False).mean()
+    gain = delta.clip(lower=0).ewm(alpha=1 / 14, adjust=False).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / 14, adjust=False).mean()
     rs = gain / loss.replace(0, float("nan"))
     rsi = _last_num(100 - (100 / (1 + rs)))
     if rsi is None and len(close) >= 15:
@@ -134,50 +221,112 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
     relvol = None
     if len(volume) >= 21:
         avg = float(volume.iloc[-21:-1].mean())
-        if avg > 0: relvol = float(volume.iloc[-1]) / avg
+        if avg > 0:
+            relvol = float(volume.iloc[-1]) / avg
     atr_pct = None
-    if all(c in hist.columns for c in ["High","Low","Close"]) and len(hist) >= 15:
-        tr = pd.concat([
-            hist["High"] - hist["Low"],
-            (hist["High"] - hist["Close"].shift()).abs(),
-            (hist["Low"] - hist["Close"].shift()).abs()
-        ], axis=1).max(axis=1)
-        atr = _last_num(tr.rolling(14).mean())
-        if atr is not None: atr_pct = atr / price * 100
-    info = {}
-    info_started = time.perf_counter()
-    try:
-        info = ticker.get_info() or {}
-    except Exception as exc:
-        logging.getLogger("toro_bravo.market").warning(json.dumps({
-            "event": "market_provider_auxiliary_error", "provider": "Yahoo Finance",
-            "symbol": inst.symbol, "operation": "fundamentals",
-            "latency_ms": round((time.perf_counter() - info_started) * 1000, 2),
-            "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"), "http_status": _extract_http_status(exc),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }, ensure_ascii=False))
-        info = {}
-    def ratio(key):
-        v = info.get(key)
-        try: return float(v) if v is not None else None
-        except (TypeError, ValueError): return None
-    asof = close.index[-1]
-    if getattr(asof, "tzinfo", None) is None:
-        asof = asof.tz_localize("UTC")
+    if all(column in hist.columns for column in ("High", "Low", "Close")) and len(hist) >= 15:
+        true_range = pd.concat(
+            [
+                hist["High"] - hist["Low"],
+                (hist["High"] - hist["Close"].shift()).abs(),
+                (hist["Low"] - hist["Close"].shift()).abs(),
+            ],
+            axis=1,
+        ).max(axis=1)
+        atr = _last_num(true_range.rolling(14).mean())
+        if atr is not None:
+            atr_pct = atr / price * 100
+
+    as_of = close.index[-1]
+    if getattr(as_of, "tzinfo", None) is None:
+        as_of = as_of.tz_localize("UTC")
     else:
-        asof = asof.tz_convert("UTC")
+        as_of = as_of.tz_convert("UTC")
+
+    # Fundamentals are deliberately excluded from the scan path. They are
+    # fetched only through fetch_fundamentals(), with an independent 24-hour cache.
     return MarketSnapshot(
-        symbol=inst.symbol, name=info.get("shortName") or inst.name,
-        asset_class=inst.asset_class, exchange=inst.exchange, currency=info.get("currency") or inst.currency,
-        price=price, previous_close=prev,
-        change_pct=((price/prev)-1)*100 if prev else None,
-        ema20=ema20, ema50=ema50, sma200=sma200, rsi14=rsi,
-        relative_volume=relvol, atr_pct=atr_pct,
-        revenue_growth=ratio("revenueGrowth"), roe=ratio("returnOnEquity"),
-        roic=ratio("returnOnAssets"), fcf_yield=None,
-        pe=ratio("trailingPE"), market_cap=ratio("marketCap"),
-        provider="Yahoo Finance via yfinance", as_of=asof.to_pydatetime(), is_demo=False
+        symbol=inst.symbol,
+        name=inst.name,
+        asset_class=inst.asset_class,
+        exchange=inst.exchange,
+        currency=inst.currency,
+        price=price,
+        previous_close=prev,
+        change_pct=((price / prev) - 1) * 100 if prev else None,
+        ema20=ema20,
+        ema50=ema50,
+        sma200=sma200,
+        rsi14=rsi,
+        relative_volume=relvol,
+        atr_pct=atr_pct,
+        revenue_growth=None,
+        roe=None,
+        roic=None,
+        fcf_yield=None,
+        pe=None,
+        market_cap=None,
+        provider="Yahoo Finance via yfinance",
+        as_of=as_of.to_pydatetime(),
+        is_demo=False,
     )
+
+
+_FUNDAMENTALS_TTL_SECONDS = max(
+    3600.0, float(os.getenv("MARKET_FUNDAMENTALS_TTL_SECONDS", "86400"))
+)
+_fundamentals_lock = threading.RLock()
+_fundamentals_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+
+
+def clear_fundamentals_cache() -> None:
+    with _fundamentals_lock:
+        _fundamentals_cache.clear()
+
+
+def fetch_fundamentals(symbol: str) -> dict[str, Any]:
+    """Explicit, lazy Yahoo fundamentals request with a long independent TTL."""
+    inst = next((x for x in UNIVERSE if x.symbol.upper() == symbol.upper()), None)
+    if inst is None:
+        raise ValueError(f"Símbolo no incluido en el universo: {symbol}")
+    if inst.asset_class == AssetClass.CRYPTO:
+        raise ValueError("Fundamentals Yahoo no están disponibles para este activo cripto.")
+    cache_key = inst.symbol.upper()
+    now = time.monotonic()
+    with _fundamentals_lock:
+        cached = _fundamentals_cache.get(cache_key)
+    if cached and now - cached[0] < _FUNDAMENTALS_TTL_SECONDS:
+        return {**cached[1], "cache_hit": True}
+
+    import yfinance as yf
+
+    ticker = yf.Ticker(inst.symbol)
+    _install_yahoo_traffic_hook(ticker)
+    with _yahoo_symbol_context(inst.symbol):
+        info = ticker.get_info() or {}
+
+    def value(key):
+        raw = info.get(key)
+        try:
+            return float(raw) if raw is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    result = {
+        "symbol": inst.symbol,
+        "name": info.get("shortName") or inst.name,
+        "currency": info.get("currency") or inst.currency,
+        "market_cap": value("marketCap"),
+        "pe": value("trailingPE"),
+        "roe": value("returnOnEquity"),
+        "roic": value("returnOnAssets"),
+        "revenue_growth": value("revenueGrowth"),
+        "fetched_at": datetime.now(timezone.utc).isoformat(),
+        "cache_hit": False,
+    }
+    with _fundamentals_lock:
+        _fundamentals_cache[cache_key] = (time.monotonic(), result)
+    return result
 
 
 # In-process TTL cache. Only validated successful snapshots enter this cache.
