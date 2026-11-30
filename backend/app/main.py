@@ -19,6 +19,7 @@ from .crypto_backtesting import BacktestConfig, run_crypto_backtest
 from .crypto_validation import run_crypto_walk_forward
 from .crypto_strategy import analyze_crypto_frames
 from .market_observability import market_health, record_provider_event, query_tracker
+from .market_timeouts import worst_case_snapshot_client_budget_seconds
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
  description="Investment research and simulated paper trading. No live broker execution.")
@@ -103,6 +104,13 @@ def quote(symbol:str):
 SCAN_MAX_CONCURRENCY = max(1, int(os.getenv("SCAN_MAX_CONCURRENCY", "6")))
 SCAN_ASSET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SCAN_ASSET_TIMEOUT_SECONDS", "15")))
 _GLOBAL_SCAN_SEMAPHORE = threading.BoundedSemaphore(SCAN_MAX_CONCURRENCY)
+CLIENT_SNAPSHOT_WORST_CASE_SECONDS = worst_case_snapshot_client_budget_seconds()
+if CLIENT_SNAPSHOT_WORST_CASE_SECONDS >= SCAN_ASSET_TIMEOUT_SECONDS:
+    raise RuntimeError(
+        "El presupuesto de timeouts de cliente/reintentos "
+        f"({CLIENT_SNAPSHOT_WORST_CASE_SECONDS:.2f}s) debe ser menor que "
+        f"SCAN_ASSET_TIMEOUT_SECONDS ({SCAN_ASSET_TIMEOUT_SECONDS:.2f}s)."
+    )
 
 
 def _http_status_from_error(exc: Exception) -> int | None:
