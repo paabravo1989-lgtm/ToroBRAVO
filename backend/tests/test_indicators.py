@@ -25,12 +25,15 @@ def test_analysis_rejects_insufficient_candles():
         analyze_ohlcv(candles)
 
 
-def test_analysis_score_is_bounded_and_explained():
+def test_analysis_score_is_normalized_and_explained():
     candles = []
     for index in range(250):
         close = 100.0 + index * 0.25
         candles.append([index, close, close + 1, close - 1, close, 1000 + index])
     result = analyze_ohlcv(candles)
+    breakdown = result["score_breakdown"]
     assert 0 <= result["score"] <= 100
+    assert result["score"] == round(breakdown["raw_score"] / breakdown["raw_maximum"] * 100)
+    assert breakdown["raw_score"] <= breakdown["raw_maximum"] == 80
+    assert sum(breakdown[key] for key in ("trend", "momentum", "volume")) == breakdown["raw_score"]
     assert result["score_type"] == "heuristic_0_100_not_probability"
-    assert set(result["score_breakdown"]) == {"trend", "momentum", "volume", "maximum"}
