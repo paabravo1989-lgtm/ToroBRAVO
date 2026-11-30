@@ -65,12 +65,12 @@ export default function Home(){
     const status=data.status||"DEGRADADO";
     setMarketStatus(status);
     setProviderHealth(data.providers||{});
-    setHealthMessage(`API ${health} · Mercado ${status}. Se muestran los últimos datos y errores observados.`);
+    setHealthMessage(`API ${health==="INICIANDO"?"conectada":health} · Mercado ${status}. Se muestran los últimos datos y errores observados.`);
    }
   }catch{/* The main health retry owns API connectivity errors. */}
  }
  async function refreshScanner(){
-  setLoading(true);setScannerStatus("INICIANDO");setScannerMessage("Consultando proveedores de mercado…");
+  setLoading(true);setScannerStatus("INICIANDO");setScannerMessage("Consultando proveedores de mercado…");setRows([]);setErrors([]);setLastDataTimestamp(null);
   try{
    const query=`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`;
    const {response,data}=await fetchJson(query,40000);
