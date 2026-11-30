@@ -154,8 +154,15 @@ def _install_yahoo_traffic_hook(ticker) -> None:
                     http_status=status,
                 )
 
-        session.request = measured_request
-        session._toro_bravo_traffic_hook = True
+        try:
+            session.request = measured_request
+            session._toro_bravo_traffic_hook = True
+        except (AttributeError, TypeError):
+            logging.getLogger("toro_bravo.market").warning(json.dumps({
+                "event": "market_provider_traffic_hook_unavailable",
+                "provider": "Yahoo Finance",
+                "reason": "SESSION_DOES_NOT_ALLOW_REQUEST_WRAPPER",
+            }, ensure_ascii=False))
 
 
 def _yahoo_symbol_context(symbol: str):
@@ -328,6 +335,17 @@ def fetch_fundamentals(symbol: str) -> dict[str, Any]:
     with _fundamentals_lock:
         _fundamentals_cache[cache_key] = (time.monotonic(), result)
     return result
+
+
+YAHOO_REQUEST_TIMEOUT_SECONDS = max(
+    1.0, float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12"))
+)
+YAHOO_HISTORY_LOOKBACK_DAYS = max(
+    300, int(os.getenv("YAHOO_HISTORY_LOOKBACK_DAYS", "330"))
+)
+YAHOO_INDICATOR_BARS = max(
+    200, int(os.getenv("YAHOO_INDICATOR_BARS", "220"))
+)
 
 
 # In-process snapshot cache. Stale entries are served while one background
