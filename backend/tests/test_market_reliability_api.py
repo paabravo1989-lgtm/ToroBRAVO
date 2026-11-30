@@ -49,7 +49,7 @@ def test_health_separates_api_liveness_from_market_data_health():
     assert api.status_code == 200
     assert api.json()["status"] == "OK"
     assert market.status_code == 200
-    assert market.json()["status"] == "DEGRADADO"
+    assert market.json()["status"] == "SIN_DATOS"
     assert combined.json()["api"]["status"] == "OK"
     assert "providers" in combined.json()["market"]
 
@@ -137,7 +137,7 @@ def test_scanner_limits_provider_concurrency(monkeypatch):
     active = {"count": 0, "peak": 0}
     lock = threading.Lock()
 
-    def delayed(symbol: str):
+    def delayed(symbol: str, horizon="MEDIUM"):
         with lock:
             active["count"] += 1
             active["peak"] = max(active["peak"], active["count"])
@@ -157,7 +157,7 @@ def test_scanner_limits_provider_concurrency(monkeypatch):
 
 
 def test_scanner_enforces_per_asset_timeout(monkeypatch):
-    def too_slow(_symbol: str):
+    def too_slow(_symbol: str, horizon="MEDIUM"):
         time.sleep(0.08)
         return snapshot_for("AAPL")
 
