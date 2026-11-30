@@ -6,7 +6,7 @@ TORO BRAVO INTELLIGENCE is a crypto-only market analysis platform. Initial tradi
 
 ## Data flow
 
-1. Market Data Engine retrieves public OHLCV data from an exchange adapter.
+1. Market Data Engine retrieves public OHLCV data from Binance, with OKX and Bybit public spot adapters as sequential fallbacks.
 2. Validation normalizes symbol, timeframe, timestamps and candle values.
 3. Quantitative Engine computes technical indicators and an explicit score breakdown.
 4. AI Intelligence may explain already-computed facts; it must not replace indicators, fabricate quotes, or change the score.
@@ -16,7 +16,7 @@ TORO BRAVO INTELLIGENCE is a crypto-only market analysis platform. Initial tradi
 
 | Module | Responsibility | Initial status |
 |---|---|---|
-| Market Data Engine | Public OHLCV ingestion | First Binance/CCXT adapter |
+| Market Data Engine | Public OHLCV ingestion | Binance, then OKX and Bybit public spot fallbacks via CCXT |
 | Quantitative Engine | EMA, RSI, MACD, relative volume, heuristic score | Initial implementation |
 | Scanner | Multi-symbol and multi-timeframe screening | Planned |
 | Pattern Recognition | Explicitly defined chart patterns | Planned |
