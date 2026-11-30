@@ -19,7 +19,7 @@ app = FastAPI(
         "Crypto market data and deterministic technical analysis. "
         "The score is a heuristic, not a probability or financial advice."
     ),
-    version="0.1.0",
+    version="0.1.1",
 )
 
 origins = [
@@ -35,17 +35,40 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-exchange = ccxt.binance({"enableRateLimit": True, "timeout": 15000})
+# Public spot-market adapters. No API keys or private trading permissions are used.
+# Providers are tried in order; temporary outages or regional blocks do not stop
+# the analysis if another public exchange can provide the same market candles.
+market_exchanges = [
+    ("Binance", ccxt.binance({"enableRateLimit": True, "timeout": 15000})),
+    ("OKX", ccxt.okx({
+        "enableRateLimit": True,
+        "timeout": 15000,
+        "options": {"defaultType": "spot"},
+    })),
+    ("Bybit", ccxt.bybit({
+        "enableRateLimit": True,
+        "timeout": 15000,
+        "options": {"defaultType": "spot"},
+    })),
+]
+
 SUPPORTED_TIMEFRAMES = {"1m", "5m", "15m", "30m", "1h", "4h", "1d", "1w"}
 SYMBOL_PATTERN = re.compile(r"^[A-Z0-9]{2,20}/[A-Z0-9]{2,20}$")
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "service": "toro-bravo-api", "version": "0.1.0"}
+def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "toro-bravo-api",
+        "version": "0.1.1",
+        "market_providers": [name for name, _ in market_exchanges],
+    }
 
 
-def fetch_candles(symbol: str, timeframe: str, limit: int) -> list[list[Any]]:
+def fetch_candles(
+    symbol: str, timeframe: str, limit: int
+) -> tuple[list[list[Any]], str]:
     normalized_symbol = symbol.upper().strip()
     if not SYMBOL_PATTERN.fullmatch(normalized_symbol):
         raise HTTPException(status_code=422, detail="Invalid symbol. Use format BTC/USDT.")
@@ -54,15 +77,35 @@ def fetch_candles(symbol: str, timeframe: str, limit: int) -> list[list[Any]]:
             status_code=422,
             detail=f"Unsupported timeframe. Choose one of: {', '.join(sorted(SUPPORTED_TIMEFRAMES))}.",
         )
-    try:
-        rows = exchange.fetch_ohlcv(normalized_symbol, timeframe=timeframe, limit=limit)
-    except ccxt.BaseError as exc:
-        raise HTTPException(status_code=502, detail=f"Market data provider error: {type(exc).__name__}") from exc
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail="Unexpected market data provider error.") from exc
-    if not rows:
-        raise HTTPException(status_code=502, detail="Market data provider returned no candles.")
-    return rows
+
+    provider_errors: list[str] = []
+    for provider_name, provider in market_exchanges:
+        try:
+            rows = provider.fetch_ohlcv(
+                normalized_symbol,
+                timeframe=timeframe,
+                limit=limit,
+            )
+            if not rows:
+                provider_errors.append(f"{provider_name}: empty response")
+                continue
+
+            # CCXT normalizes OHLCV to ascending chronological order across exchanges.
+            return rows, f"{provider_name} public spot market data via CCXT"
+        except ccxt.BaseError as exc:
+            provider_errors.append(f"{provider_name}: {type(exc).__name__}")
+        except Exception as exc:
+            # Do not expose URLs, response bodies, or provider internals to clients.
+            provider_errors.append(f"{provider_name}: {type(exc).__name__}")
+
+    summary = "; ".join(provider_errors)
+    raise HTTPException(
+        status_code=502,
+        detail=(
+            "All public market-data providers failed. "
+            "Please retry in a moment. Provider diagnostics: " + summary
+        ),
+    )
 
 
 @app.get("/api/v1/market/ohlcv")
@@ -71,7 +114,7 @@ def get_ohlcv(
     timeframe: str = Query(default="4h"),
     limit: int = Query(default=300, ge=1, le=1000),
 ) -> dict[str, Any]:
-    rows = fetch_candles(symbol, timeframe, limit)
+    rows, source = fetch_candles(symbol, timeframe, limit)
     return {
         "symbol": symbol.upper().strip(),
         "timeframe": timeframe,
@@ -88,7 +131,7 @@ def get_ohlcv(
             }
             for row in rows
         ],
-        "source": "Binance public market data via CCXT",
+        "source": source,
     }
 
 
@@ -98,17 +141,17 @@ def get_analysis(
     timeframe: str = Query(default="4h"),
     limit: int = Query(default=300, ge=220, le=1000),
 ) -> dict[str, Any]:
-    rows = fetch_candles(symbol, timeframe, limit)
+    rows, source = fetch_candles(symbol, timeframe, limit)
     try:
         result = analyze_ohlcv(rows)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except (ValueError, IndexError, TypeError) as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid OHLCV data: {exc}") from exc
     return {
         "symbol": symbol.upper().strip(),
         "timeframe": timeframe,
         "candles_used": len(rows),
         "latest_candle_timestamp": rows[-1][0],
-        "source": "Binance public market data via CCXT",
+        "source": source,
         "analysis": result,
         "notice": "Heuristic technical score; not a probability, forecast, or investment advice.",
     }
