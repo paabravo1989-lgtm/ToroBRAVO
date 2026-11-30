@@ -1,7 +1,7 @@
 """Transparent, deterministic technical indicators for OHLCV candles.
 
-The score is a heuristic rule-based index from 0 to 100. It is not a
-probability, forecast, or investment recommendation.
+The score is a normalized heuristic from 0 to 100. It is not a probability,
+forecast, win rate, or investment recommendation.
 """
 from __future__ import annotations
 
@@ -87,14 +87,20 @@ def analyze_ohlcv(candles: Sequence[Sequence[Any]]) -> dict[str, Any]:
         + (10 if ema21 > ema50 else 0)
         + (10 if ema50 > ema200 else 0)
     )
-    momentum_points = (
+    rsi_points = (
         15 if 50 <= rsi14 <= 70
         else 10 if 45 <= rsi14 < 50 or 70 < rsi14 <= 75
         else 5 if 40 <= rsi14 < 45 or 75 < rsi14 <= 80
         else 0
-    ) + (10 if macd_values["histogram"] > 0 else 0)
+    )
+    macd_points = 10 if macd_values["histogram"] > 0 else 0
+    momentum_points = rsi_points + macd_points
     volume_points = 15 if relative_volume >= 1.5 else 10 if relative_volume >= 1.0 else 5
-    score = max(0, min(100, trend_points + momentum_points + volume_points))
+
+    # Raw maximum = trend 40 + momentum 25 + volume 15 = 80.
+    raw_score = trend_points + momentum_points + volume_points
+    raw_maximum = 80
+    score = round((raw_score / raw_maximum) * 100)
 
     return {
         "last_close": closes[-1],
@@ -113,6 +119,7 @@ def analyze_ohlcv(candles: Sequence[Sequence[Any]]) -> dict[str, Any]:
             "trend": trend_points,
             "momentum": momentum_points,
             "volume": volume_points,
-            "maximum": 65,
+            "raw_score": raw_score,
+            "raw_maximum": raw_maximum,
         },
     }
