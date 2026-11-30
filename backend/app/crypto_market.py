@@ -35,7 +35,7 @@ def _extract_http_status(exc: Exception) -> int | None:
                 return code
         except (TypeError, ValueError):
             pass
-    match = re.search(r"(?:HTTP(?:Error)?\s*|status(?:_code)?[=: ]+)([1-5]\d\d)", str(exc), re.IGNORECASE)
+    match = re.search(r"(?:HTTP(?:Error)?\s*|status(?:_code)?[=: ]+|(?:GET|POST|PUT|DELETE)\s+\S+\s+)([1-5]\d\d)\b", str(exc), re.IGNORECASE)
     return int(match.group(1)) if match else None
 
 
