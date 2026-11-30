@@ -115,7 +115,7 @@ def _http_status_from_error(exc: Exception) -> int | None:
                 return status
         except (TypeError, ValueError):
             pass
-    match = re.search(r"(?:HTTP(?:Error)?\\s*|status(?:_code)?[=: ]+)([1-5]\\d\\d)", str(exc), re.IGNORECASE)
+    match = re.search(r"(?:HTTP(?:Error)?\s*|status(?:_code)?[=: ]+)([1-5]\d\d)", str(exc), re.IGNORECASE)
     return int(match.group(1)) if match else None
 
 
