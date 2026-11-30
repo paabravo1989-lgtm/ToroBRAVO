@@ -6,11 +6,18 @@ from __future__ import annotations
 
 import json
 import logging
+import sys
 import threading
 from datetime import datetime, timezone
 from typing import Any
 
 logger = logging.getLogger("toro_bravo.market")
+logger.setLevel(logging.INFO)
+if not logger.handlers:
+    stdout_handler = logging.StreamHandler(sys.stdout)
+    stdout_handler.setLevel(logging.INFO)
+    logger.addHandler(stdout_handler)
+logger.propagate = False
 
 PROVIDERS = ("Yahoo Finance", "Binance", "OKX", "Bybit")
 MAX_AGE_SECONDS = {
