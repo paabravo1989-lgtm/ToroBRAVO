@@ -12,6 +12,7 @@ import time
 
 import ccxt
 from .market_observability import record_provider_event
+from .market_timeouts import MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS, CCXT_REQUEST_TIMEOUT_MS
 
 TIMEFRAME_MS = {"1d": 86_400_000, "4h": 14_400_000, "1h": 3_600_000}
 BINANCE_PUBLIC_API_URL = "https://data-api.binance.vision/api/v3"
@@ -63,7 +64,7 @@ def _create_binance_public_exchange() -> Any:
     """
     exchange = ccxt.binance({
         "enableRateLimit": True,
-        "timeout": 15_000,
+        "timeout": CCXT_REQUEST_TIMEOUT_MS,
         "options": {"defaultType": "spot"},
     })
     api_urls = exchange.urls.setdefault("api", {})
@@ -161,10 +162,31 @@ def fetch_crypto_frames(
     for provider_name, factory in factories:
         exchange = None
         provider_started = time.perf_counter()
+        attempt_deadline = provider_started + MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS
         try:
+            if time.monotonic() >= attempt_deadline:
+                break
             exchange = factory()
+            # CCXT 4.5.95 calls throttle() before fetch(). Wrap fetch(), not
+            # fetch_ohlcv(), so remaining budget is recomputed after rate-limit
+            # sleep and immediately before the network request.
+            if hasattr(exchange, "fetch"):
+                original_fetch = exchange.fetch
+
+                def fetch_with_deadline(*args, **kwargs):
+                    remaining_ms = int((attempt_deadline - time.monotonic()) * 1000)
+                    if remaining_ms <= 0:
+                        raise TimeoutError("CCXT provider-chain client deadline exceeded")
+                    exchange.timeout = max(1, min(CCXT_REQUEST_TIMEOUT_MS, remaining_ms))
+                    return original_fetch(*args, **kwargs)
+
+                exchange.fetch = fetch_with_deadline
+            if hasattr(exchange, "enableRateLimit"):
+                exchange.enableRateLimit = True
             frames: dict[str, list[list[float]]] = {}
             for timeframe in TIMEFRAMES:
+                if time.monotonic() >= attempt_deadline:
+                    raise TimeoutError("CCXT provider-chain client deadline exceeded")
                 raw = exchange.fetch_ohlcv(pair, timeframe=timeframe, limit=300)
                 candles = closed_ohlcv(raw, timeframe, now_ms=now_ms)
                 minimum = REQUIRED_CANDLES[timeframe]
@@ -193,6 +215,8 @@ def fetch_crypto_frames(
                 http_status=http_status,
             )
             diagnostics.append(f"{provider_name}: {type(exc).__name__} HTTP {http_status or '—'}")
+            if time.monotonic() >= attempt_deadline:
+                break
         finally:
             if exchange is not None:
                 try:
