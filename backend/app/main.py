@@ -153,6 +153,7 @@ def crypto_backtest(
         result = run_crypto_backtest(symbol, frames, provider, pair, config, test_start_ms=test_start_ms)
         result["requested_days"] = days
         result["data_coverage_pct"] = coverage
+        result["data_coverage_scope"] = "Periodo solicitado + 220 días de calentamiento EMA200 (excluidos del P&L)"
         return result
     except ValueError as e:
         raise HTTPException(status_code=422, detail=str(e))
