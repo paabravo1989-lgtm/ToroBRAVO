@@ -11,6 +11,7 @@ import yfinance
 from fastapi.testclient import TestClient
 
 from app import crypto_market, main, market_data, market_timeouts
+from app.market_timeouts import worst_case_snapshot_client_budget_seconds
 from app.market_observability import market_health, query_tracker, registry
 from app.models import MarketSnapshot
 from app.universe import UNIVERSE
@@ -307,3 +308,10 @@ def test_scanner_marks_real_orphan_and_releases_it_after_worker_finishes(monkeyp
 
     assert health["in_flight_queries"] == 0
     assert health["orphaned_queries"] == 0
+
+
+def test_retry_and_client_timeout_budget_fits_asset_scanner_timeout():
+    budget = worst_case_snapshot_client_budget_seconds()
+    assert budget == pytest.approx(12.92)
+    assert budget < main.SCAN_ASSET_TIMEOUT_SECONDS
+    assert main.CLIENT_SNAPSHOT_WORST_CASE_SECONDS == pytest.approx(budget)
