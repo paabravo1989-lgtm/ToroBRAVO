@@ -131,3 +131,105 @@ def fetch_crypto_frames(
         "No se pudieron obtener velas recientes suficientes de ningún proveedor. "
         + "; ".join(diagnostics)
     )
+
+
+
+def fetch_crypto_history(
+    symbol: str,
+    days: int = 365,
+    exchange_factories: list[tuple[str, Callable[[], Any]]] | None = None,
+    now_ms: int | None = None,
+    limit: int = 300,
+) -> tuple[dict[str, list[list[float]]], str, str, dict[str, float]]:
+    """Paginate public OHLCV history from a single provider for all timeframes.
+
+    Uses the same exchange for 1D, 4H and 1H. Any failed or materially
+    incomplete timeframe invalidates that provider attempt; no mixed-source
+    histories are returned. The caller should cache successful responses.
+    """
+    if not 180 <= days <= 1095:
+        raise ValueError("El periodo histórico debe estar entre 180 y 1095 días.")
+    if not 50 <= limit <= 1000:
+        raise ValueError("El límite de velas por consulta debe estar entre 50 y 1000.")
+    pair = normalize_crypto_pair(symbol)
+    if now_ms is None:
+        now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+    test_start_ms = now_ms - days * TIMEFRAME_MS["1d"]
+    warmup_days = 220  # EMA200 warm-up; these candles are excluded from reported P&L.
+    start_ms = test_start_ms - warmup_days * TIMEFRAME_MS["1d"]
+    factories = exchange_factories or _exchange_factories()
+    diagnostics: list[str] = []
+    coverage: dict[str, float] = {}
+
+    for provider_name, factory in factories:
+        exchange = None
+        try:
+            exchange = factory()
+            frames: dict[str, list[list[float]]] = {}
+            provider_coverage: dict[str, float] = {}
+
+            for timeframe in TIMEFRAMES:
+                duration = TIMEFRAME_MS[timeframe]
+                cursor = start_ms - (start_ms % duration)
+                raw_rows: list[list[Any]] = []
+                previous_last: int | None = None
+                # 1095 days of 1H data needs at most 90 pages at a 300-row limit.
+                max_pages = 200
+                for _ in range(max_pages):
+                    page = exchange.fetch_ohlcv(
+                        pair,
+                        timeframe=timeframe,
+                        since=cursor,
+                        limit=limit,
+                    )
+                    if not page:
+                        break
+                    page_sorted = sorted(page, key=lambda row: row[0])
+                    raw_rows.extend(page_sorted)
+                    last_timestamp = int(page_sorted[-1][0])
+                    if previous_last is not None and last_timestamp <= previous_last:
+                        break
+                    previous_last = last_timestamp
+                    next_cursor = last_timestamp + duration
+                    if next_cursor <= cursor:
+                        break
+                    cursor = next_cursor
+                    if last_timestamp + duration >= now_ms - duration:
+                        break
+                else:
+                    raise RuntimeError(f"{timeframe}: se alcanzó el límite de páginas")
+
+                candles = closed_ohlcv(raw_rows, timeframe, now_ms=now_ms)
+                candles = [row for row in candles if row[0] >= start_ms]
+                expected = max(1, int((days + warmup_days) * TIMEFRAME_MS["1d"] / duration))
+                coverage_pct = min(100.0, len(candles) / expected * 100.0)
+                provider_coverage[timeframe] = round(coverage_pct, 2)
+                # Do not report a backtest as representative when too many bars
+                # are missing. A 90% floor permits occasional venue maintenance.
+                if coverage_pct < 90.0:
+                    raise ValueError(
+                        f"{timeframe}: cobertura {coverage_pct:.1f}% inferior al 90%"
+                    )
+                if not candles:
+                    raise ValueError(f"{timeframe}: sin velas cerradas")
+                latest_age = now_ms - int(candles[-1][0]) - duration
+                max_age = MAX_DATA_AGE_MS[timeframe]
+                if latest_age > max_age:
+                    raise ValueError(f"{timeframe}: última vela cerrada desactualizada")
+                frames[timeframe] = candles
+
+            coverage = provider_coverage
+            return frames, provider_name, pair, coverage
+        except Exception as exc:
+            diagnostics.append(f"{provider_name}: {type(exc).__name__} ({str(exc)[:180]})")
+        finally:
+            if exchange is not None:
+                try:
+                    exchange.close()
+                except Exception:
+                    pass
+
+    raise RuntimeError(
+        "No se pudo descargar un historial completo de un solo proveedor. "
+        + "; ".join(diagnostics)
+    )

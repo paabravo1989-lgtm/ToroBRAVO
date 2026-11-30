@@ -2,6 +2,7 @@
 import {useEffect,useState} from "react";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
 type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;blockers:string[];factors:Record<string,number>};
+type CryptoBacktest={symbol:string;provider:string;period:{start:string;end:string;calendar_days:number;candles_1h:number};metrics:{trades:number;winning_trades:number;losing_trades:number;win_rate_pct:number;net_pnl:number;net_return_pct:number;annualized_return_pct:number|null;profit_factor:number|null;expectancy_per_trade:number;average_r_multiple:number;max_drawdown_realized_pct:number;ending_equity:number;buy_and_hold_return_pct:number};trades:Array<{side:string;entry_time:number;exit_time:number;entry_price:number;exit_price:number;quantity:number;net_pnl:number;r_multiple:number;exit_reason:string}>;data_coverage_pct:Record<string,number>;assumptions:Record<string,any>;notice:string};
 type CryptoSignal={symbol:string;market_pair:string;signal:"LONG"|"SHORT"|"WAIT";signal_quality:number;conditions_passed:number;conditions_total:number;entry_price?:number;stop_loss?:number;take_profit_1?:number;take_profit_2?:number;position_units?:number;notional_value?:number;estimated_risk?:number;risk_budget?:number;provider:string;currency:string;market_timestamp:string;daily_bias:string;four_hour_bias:string;entry_checks:Record<string,boolean>;reasons:string[];blockers:string[];note:string;exit_plan:string[]};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
@@ -9,6 +10,8 @@ export default function Home(){
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
  const [cryptoSymbol,setCryptoSymbol]=useState("BTC-USD"),[cryptoCapital,setCryptoCapital]=useState("10000"),[cryptoRisk,setCryptoRisk]=useState("1");
  const [cryptoLoading,setCryptoLoading]=useState(false),[cryptoResult,setCryptoResult]=useState<CryptoSignal|null>(null),[cryptoError,setCryptoError]=useState("");
+ const [backtestDays,setBacktestDays]=useState("365"),[backtestCapital,setBacktestCapital]=useState("10000"),[backtestRisk,setBacktestRisk]=useState("1"),[backtestFee,setBacktestFee]=useState("0.1"),[backtestSlippage,setBacktestSlippage]=useState("5");
+ const [backtestLoading,setBacktestLoading]=useState(false),[backtestResult,setBacktestResult]=useState<CryptoBacktest|null>(null),[backtestError,setBacktestError]=useState("");
  async function load(){
   setLoading(true);setNotice("");
   try{
@@ -33,6 +36,21 @@ export default function Home(){
    setCryptoResult(data);
   }catch(e:any){setCryptoError(e.message||"No fue posible obtener la señal");}
   finally{setCryptoLoading(false);}
+ }
+ async function runBacktest(){
+  setBacktestLoading(true);setBacktestError("");setBacktestResult(null);
+  const capital=Number(backtestCapital),risk=Number(backtestRisk),fee=Number(backtestFee),slippage=Number(backtestSlippage);
+  if(!Number.isFinite(capital)||capital<=0){setBacktestError("El capital debe ser positivo.");setBacktestLoading(false);return;}
+  if(!Number.isFinite(risk)||risk<0.1||risk>2){setBacktestError("El riesgo debe estar entre 0.1% y 2.0%.");setBacktestLoading(false);return;}
+  if(!Number.isFinite(fee)||fee<0||fee>1){setBacktestError("La comisión por lado debe estar entre 0% y 1%.");setBacktestLoading(false);return;}
+  if(!Number.isFinite(slippage)||slippage<0||slippage>100){setBacktestError("El slippage debe estar entre 0 y 100 puntos base.");setBacktestLoading(false);return;}
+  try{
+   const query=new URLSearchParams({days:backtestDays,capital:String(capital),risk_pct:String(risk),fee_pct:String(fee),slippage_bps:String(slippage)});
+   const response=await fetch(`${API}/crypto/backtest/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`);
+   const data=await response.json();if(!response.ok)throw new Error(data.detail||"No fue posible completar el backtest");
+   setBacktestResult(data);
+  }catch(e:any){setBacktestError(e.message||"Error ejecutando el backtest");}
+  finally{setBacktestLoading(false);}
  }
  async function order(){
   if(!paperEnabled){setNotice("Paper trading está deshabilitado en la demo pública. Ejecuta localmente o espera la integración de cuentas seguras.");return;}
@@ -93,6 +111,38 @@ export default function Home(){
      <div className="signal-meta">{cryptoResult.market_pair} · {cryptoResult.currency} · {cryptoResult.provider} · Vela 1H: {new Date(cryptoResult.market_timestamp).toLocaleString()}</div>
     </div>}
     {!cryptoResult&&!cryptoError&&<p className="sub">Selecciona un activo y ejecuta el análisis. La señal no abre operaciones.</p>}
+   </section>
+
+   <section className="panel backtest-panel">
+    <div className="paneltop"><div><div className="eyebrow">STRATEGY VALIDATION</div><h2>Crypto Backtest Lab</h2><p>Prueba histórica con entrada en la siguiente apertura, comisiones y slippage</p></div><button onClick={runBacktest} disabled={backtestLoading}>{backtestLoading?"Descargando y probando…":"Ejecutar backtest"}</button></div>
+    <div className="backtest-controls">
+     <label>Periodo histórico<select value={backtestDays} onChange={e=>setBacktestDays(e.target.value)}><option value="180">6 meses</option><option value="365">1 año</option><option value="730">2 años</option><option value="1095">3 años</option></select></label>
+     <label>Capital inicial (USDT)<input type="number" min="1" step="any" value={backtestCapital} onChange={e=>setBacktestCapital(e.target.value)}/></label>
+     <label>Riesgo por operación (%)<input type="number" min="0.1" max="2" step="0.1" value={backtestRisk} onChange={e=>setBacktestRisk(e.target.value)}/></label>
+     <label>Comisión por lado (%)<input type="number" min="0" max="1" step="0.01" value={backtestFee} onChange={e=>setBacktestFee(e.target.value)}/></label>
+     <label>Slippage por lado (bps)<input type="number" min="0" max="100" step="1" value={backtestSlippage} onChange={e=>setBacktestSlippage(e.target.value)}/></label>
+    </div>
+    <p className="sub">Activo tomado del Crypto Signal Lab: {cryptoSymbol}. El histórico se descarga de un solo proveedor para las tres temporalidades.</p>
+    {backtestError&&<div className="notice">{backtestError}</div>}
+    {backtestResult&&<div className="backtest-result">
+     <div className="backtest-metrics">
+      <article><small>Operaciones</small><strong>{backtestResult.metrics.trades}</strong><span>{backtestResult.metrics.winning_trades} ganadoras · {backtestResult.metrics.losing_trades} perdedoras</span></article>
+      <article><small>Win rate</small><strong>{backtestResult.metrics.win_rate_pct.toFixed(2)}%</strong><span>Sobre operaciones cerradas</span></article>
+      <article><small>Retorno neto</small><strong className={backtestResult.metrics.net_return_pct>=0?"up":"down"}>{backtestResult.metrics.net_return_pct.toFixed(2)}%</strong><span>{backtestResult.metrics.net_pnl.toLocaleString("en-US",{maximumFractionDigits:2})} USDT</span></article>
+      <article><small>Profit Factor</small><strong>{backtestResult.metrics.profit_factor==null?"—":backtestResult.metrics.profit_factor.toFixed(2)}</strong><span>Ganancias brutas / pérdidas brutas</span></article>
+      <article><small>Máx. drawdown realizado</small><strong className="down">{backtestResult.metrics.max_drawdown_realized_pct.toFixed(2)}%</strong><span>Con capital realizado</span></article>
+      <article><small>Expectativa / trade</small><strong>{backtestResult.metrics.expectancy_per_trade.toFixed(2)}</strong><span>USDT netos por operación</span></article>
+      <article><small>Capital final</small><strong>{backtestResult.metrics.ending_equity.toLocaleString("en-US",{maximumFractionDigits:2})}</strong><span>USDT</span></article>
+      <article><small>Buy & Hold</small><strong className={backtestResult.metrics.buy_and_hold_return_pct>=0?"up":"down"}>{backtestResult.metrics.buy_and_hold_return_pct.toFixed(2)}%</strong><span>Referencia sin costes</span></article>
+     </div>
+     <div className="backtest-data"><b>Fuente:</b> {backtestResult.provider} · <b>Periodo:</b> {backtestResult.period.calendar_days.toFixed(0)} días · <b>Velas 1H:</b> {backtestResult.period.candles_1h.toLocaleString()} · <b>Cobertura (incluye calentamiento EMA200):</b> {Object.entries(backtestResult.data_coverage_pct).map(([tf,pct])=>tf+" "+pct+"%").join(" · ")}</div>
+     <div className="tablewrap"><table><thead><tr><th>Lado</th><th>Entrada</th><th>Salida</th><th>Precio entrada</th><th>Precio salida</th><th>P/L neto</th><th>R</th><th>Motivo salida</th></tr></thead><tbody>
+      {backtestResult.trades.slice(-12).reverse().map((t,i)=><tr key={t.entry_time+"-"+i}><td><span className={t.side==="LONG"?"review":"blocked"}>{t.side}</span></td><td>{new Date(t.entry_time).toLocaleString()}</td><td>{new Date(t.exit_time).toLocaleString()}</td><td>{t.entry_price.toLocaleString("en-US",{maximumFractionDigits:5})}</td><td>{t.exit_price.toLocaleString("en-US",{maximumFractionDigits:5})}</td><td className={t.net_pnl>=0?"up":"down"}>{t.net_pnl.toFixed(2)}</td><td>{t.r_multiple.toFixed(2)}</td><td>{t.exit_reason}</td></tr>)}
+      {!backtestResult.trades.length&&<tr><td colSpan={8}>No se generaron operaciones en este periodo. No se fuerza ninguna señal.</td></tr>}
+     </tbody></table></div>
+     <p className="signal-note">{backtestResult.notice} El SHORT no descuenta préstamo, funding, margen ni liquidación.</p>
+    </div>}
+    {!backtestResult&&!backtestError&&<p className="sub">Ejecuta el backtest después de elegir el activo en el panel de señales.</p>}
    </section>
    <div className="twocol">
     <section className="panel"><h2>Paper Trading</h2><p>Orden simulada al último precio validado por el backend.</p>
