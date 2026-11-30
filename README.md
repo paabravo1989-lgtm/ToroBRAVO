@@ -1,94 +1,77 @@
-# TORO BRAVO INTELLIGENCE
+# TORO BRAVO — Investment Intelligence & Paper Trading
 
-**Análisis cuantitativo de mercados cripto con inteligencia artificial explicable.**
+Proyecto independiente de investigación bursátil y simulación de inversiones para:
+- Acciones de Estados Unidos
+- ETFs
+- Acciones mexicanas (BMV/BIVA mediante símbolos de proveedor)
+- Criptoactivos
 
-TORO BRAVO INTELLIGENCE es una plataforma en desarrollo para analizar mercados de criptomonedas, convertir datos de mercado en métricas cuantitativas y presentar explicaciones comprensibles para apoyar decisiones informadas.
+## Qué incluye esta versión
+- Dashboard web Next.js.
+- API FastAPI.
+- Proveedor de mercado Yahoo Finance mediante `yfinance` (requiere conexión a Internet; disponibilidad y cobertura dependen del proveedor).
+- Screener técnico multi-horizonte con RSI, EMA, SMA, ATR, volumen relativo.
+- Capa fundamental inicial cuando el proveedor publica datos (P/E, ROE, crecimiento, márgenes y flujo de efectivo).
+- Ranking explicable con cobertura de datos y bloqueos.
+- Paper trading persistente en SQLite para ejecución local.
+- Controles de efectivo disponible y tenencia disponible.
+- Migración SQL de referencia para Supabase.
+- Pruebas automatizadas.
 
-> **Estado actual:** reconstrucción pública en progreso. Ya existe un backend inicial y un dashboard web estático en desarrollo. La demo alojada todavía no se ha desplegado ni validado.
+## Límites honestos
+Esta versión es funcional como aplicación local de investigación y paper trading. No incluye ejecución real con broker. Yahoo Finance no es un feed institucional, puede retrasarse, limitar consultas o cambiar su cobertura. Los resultados del proveedor deben validarse antes de tomar decisiones. El ranking no es una probabilidad de ganancia ni asesoría financiera.
 
-## Qué hace el proyecto
+Los datos de demostración están deshabilitados por defecto. Si no hay datos disponibles, el sistema muestra el error y no convierte fixtures en cotizaciones reales.
 
-- Captura y normaliza datos OHLCV de mercados cripto.
-- Calcula EMA 9/21/50/200, RSI(14), MACD(12,26,9) y volumen relativo.
-- Genera un índice cuantitativo heurístico de 0 a 100 con desglose explicable.
-- Separa los cálculos determinísticos de las explicaciones que posteriormente podrá generar IA.
-- Mantiene el alcance inicial en análisis y paper trading; no ejecuta órdenes reales.
+**Despliegue público:** el dashboard y la API pueden publicarse gratuitamente, pero el plan gratuito de Render utiliza almacenamiento efímero para el backend. La base SQLite no debe considerarse persistente en la nube. Además, el paper trading multiusuario requiere autenticación y persistencia por usuario. Por seguridad, las órdenes paper quedan deshabilitadas en el despliegue público hasta completar esa integración; siguen disponibles para pruebas locales.
 
-## Estado de módulos
+La migración Supabase incluida es un esquema de referencia. La aplicación 1.0.0 no está conectada aún a Supabase Auth ni utiliza esa migración automáticamente.
 
-| Módulo | Estado |
-|---|---|
-| Market Data Engine | Primera integración pública Binance/CCXT |
-| Quantitative Engine | Indicadores y score inicial en reconstrucción |
-| Dashboard web | Primera versión estática en construcción |
-| Scanner multi-activo | Pendiente |
-| Pattern Recognition | Pendiente |
-| AI Intelligence (Qwen) | Pendiente de reintegración y pruebas |
-| Strategy Engine | Pendiente |
-| Risk Management | Pendiente |
-| Backtesting | Pendiente |
-| Paper Trading | Pendiente |
-| Supabase persistence | Pendiente de reintegración y validación |
+## Requisitos
+- Python 3.11+
+- Node.js 20.9+
+- Conexión a Internet para consultas de mercado.
 
-Consulta [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) para conocer qué está implementado y qué no se ha validado todavía.
+## Ejecutar backend — Windows PowerShell
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
+```
+Documentación API: http://127.0.0.1:8000/docs
 
-## Arquitectura prevista
+## Ejecutar frontend
+```powershell
+cd frontend
+npm install
+# crear .env.local con NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
+npm run dev
+```
+Abrir http://localhost:3000
 
-- **Backend:** Python + FastAPI.
-- **Frontend:** HTML/CSS/JavaScript estático para la primera demo; la arquitectura futura contempla Next.js + TypeScript.
-- **Datos de mercado:** CCXT / Binance, sujeto a disponibilidad y términos del proveedor.
-- **Persistencia:** Supabase / PostgreSQL, todavía no integrado en esta reconstrucción.
-- **IA:** Ollama + Qwen como capa de explicación opcional, no como motor de cálculo.
-
-Consulta [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) y [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-
-## Ejecutar el backend localmente
-
-Requiere Python 3.11 o superior.
-
-Desde la raíz del repositorio:
-
-```bash
-python -m venv .venv
+## Pruebas
+```powershell
+cd backend
+pytest -q
 ```
 
-Activa el entorno virtual y ejecuta:
+## Símbolos iniciales
+- USA: AAPL, MSFT, NVDA, AMZN, GOOGL
+- ETFs: SPY, QQQ, VTI, SCHD
+- México: WALMEX.MX, FEMSAUBD.MX, CEMEXCPO.MX, GFNORTEO.MX
+- Cripto: BTC-USD, ETH-USD, SOL-USD
 
-```bash
-python -m pip install -r backend/requirements.txt
-pytest -c backend/pytest.ini
-uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
-```
+Los tickers mexicanos pueden requerir ajuste según serie, listado y cobertura del proveedor.
 
-API: http://127.0.0.1:8000  
-Documentación interactiva: http://127.0.0.1:8000/docs
+## Próximas fases
+1. Sustituir/añadir proveedores de datos con licencia contractual y SLA.
+2. Integrar fundamentales oficiales SEC/XBRL y reportes BMV.
+3. Backtesting sin sesgo de anticipación, con costes y walk-forward.
+4. Servicio de alertas y trabajos programados.
+5. Autenticación multiusuario y despliegue seguro.
+6. Conectar Supabase Auth, portafolios persistentes y ledger por usuario.
+7. Evaluación de modelos IA con fuentes y trazabilidad.
 
-Endpoints iniciales:
-
-- GET /health
-- GET /api/v1/market/ohlcv?symbol=BTC%2FUSDT&timeframe=4h&limit=300
-- GET /api/v1/analysis?symbol=BTC%2FUSDT&timeframe=4h&limit=300
-
-## Puntuación cuantitativa
-
-El score es un **índice heurístico normalizado**, no una probabilidad, tasa de acierto, pronóstico ni garantía. El resultado muestra sus componentes y reglas; cualquier ajuste deberá estar acompañado de pruebas.
-
-## Publicación gratuita
-
-El repositorio es público. Se está preparando un despliegue gratuito de la API y del dashboard mediante Render. El plan gratuito de la API puede suspender el proceso por inactividad y tardar en despertar; no es una infraestructura de producción. Consulta [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-
-## Seguridad
-
-- Nunca publiques archivos .env, tokens, contraseñas ni claves privadas.
-- La API inicial usa endpoints públicos de mercado y no necesita claves de Binance.
-- No coloques claves de servicio de Supabase en el navegador.
-- El archivo .env.example contiene únicamente nombres y valores de ejemplo.
-- No se habilita ejecución de órdenes reales.
-
-## Aviso
-
-Software de análisis en desarrollo. No constituye asesoría financiera y no garantiza resultados. No tomes decisiones de inversión basándote únicamente en este sistema.
-
-## Licencia
-
-La licencia todavía no está definida. La visibilidad pública del repositorio no concede por sí sola permisos de reutilización o redistribución.
+Consulta [ROADMAP.md](ROADMAP.md), [ARCHITECTURE.md](ARCHITECTURE.md) y [PROJECT_STATUS.md](PROJECT_STATUS.md).
