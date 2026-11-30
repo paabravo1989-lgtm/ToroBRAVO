@@ -76,6 +76,7 @@ def get_ohlcv(
         "symbol": symbol.upper().strip(),
         "timeframe": timeframe,
         "count": len(rows),
+        "latest_candle_timestamp": rows[-1][0],
         "candles": [
             {
                 "timestamp": row[0],
@@ -106,6 +107,7 @@ def get_analysis(
         "symbol": symbol.upper().strip(),
         "timeframe": timeframe,
         "candles_used": len(rows),
+        "latest_candle_timestamp": rows[-1][0],
         "source": "Binance public market data via CCXT",
         "analysis": result,
         "notice": "Heuristic technical score; not a probability, forecast, or investment advice.",
