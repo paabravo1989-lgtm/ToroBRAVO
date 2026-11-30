@@ -47,7 +47,7 @@ Los cambios se registran por bloque funcional. Las fechas siguen el calendario U
 - Timeout de Yahoo por request y deadline compartido por snapshot; la sesión limita también llamadas internas de timezone/cookie y get_info.
 - Timeout CCXT en milisegundos para Binance, OKX y Bybit, con enableRateLimit activo y deadline único para toda la cadena de fallback.
 - Validación de que dos intentos + backoff + margen de rate limiter caben dentro del timeout exterior de 15 s por activo.
-- Contadores in_flight_queries y orphaned_queries en /health/market y eventos estructurados market_query_started, market_query_orphaned, market_query_orphan_recovered y market_query_finished.
+- Contadores in_flight_queries y orphaned_queries del Opportunity Scanner en /health/market y eventos estructurados market_query_started, market_query_orphaned, market_query_orphan_recovered y market_query_finished. No incluyen llamadas directas de otros endpoints.
 - Degradación del estado de mercado al superar el umbral configurable de huérfanos.
 - Pruebas de timeouts simulados Yahoo/CCXT, recuperación del escaneo siguiente, umbral y limpieza de contadores.
 
