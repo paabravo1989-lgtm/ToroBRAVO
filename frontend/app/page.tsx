@@ -82,7 +82,7 @@ export default function Home(){
   setLoading(true);setScannerStatus("INICIANDO");setScannerMessage("Consultando proveedores de mercado…");setRows([]);setErrors([]);setLastDataTimestamp(null);
   try{
    const query=`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`;
-   const {response,data}=await fetchJson(query,75000);
+   const {response,data}=await fetchJson(query,165000);
    if(!response.ok){
     const detail=data.detail||{};
     setRows([]);setErrors(detail.errors||[]);
