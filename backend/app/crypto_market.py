@@ -11,6 +11,9 @@ from typing import Any, Callable
 import ccxt
 
 TIMEFRAME_MS = {"1d": 86_400_000, "4h": 14_400_000, "1h": 3_600_000}
+BINANCE_PUBLIC_API_URL = "https://data-api.binance.vision/api/v3"
+PRIMARY_CRYPTO_PROVIDER = "Binance"
+CRYPTO_PROVIDER_FALLBACKS = ("OKX", "Bybit")
 REQUIRED_CANDLES = {"1d": 220, "4h": 220, "1h": 80}
 MAX_DATA_AGE_MS = {"1d": 2 * 86_400_000, "4h": 8 * 3_600_000, "1h": 2 * 3_600_000}
 SUPPORTED_BASES = {"BTC", "ETH", "SOL", "XRP"}
@@ -33,9 +36,29 @@ def normalize_crypto_pair(symbol: str) -> str:
     return f"{base}/USDT"
 
 
+def _create_binance_public_exchange() -> Any:
+    """Create a public-only Binance Spot client.
+
+    Binance documents data-api.binance.vision as the unauthenticated
+    market-data-only REST host. No API key or secret is accepted or loaded.
+    """
+    exchange = ccxt.binance({
+        "enableRateLimit": True,
+        "timeout": 15_000,
+        "options": {"defaultType": "spot"},
+    })
+    api_urls = exchange.urls.setdefault("api", {})
+    api_urls["public"] = BINANCE_PUBLIC_API_URL
+    # Explicitly keep private authentication unavailable in this client.
+    exchange.apiKey = None
+    exchange.secret = None
+    return exchange
+
+
 def _exchange_factories() -> list[tuple[str, Callable[[], Any]]]:
+    """Ordered source policy: Binance public Spot first, then public fallbacks."""
     return [
-        ("Binance", lambda: ccxt.binance({"enableRateLimit": True, "timeout": 15_000})),
+        (PRIMARY_CRYPTO_PROVIDER, _create_binance_public_exchange),
         ("OKX", lambda: ccxt.okx({
             "enableRateLimit": True,
             "timeout": 15_000,
@@ -47,6 +70,22 @@ def _exchange_factories() -> list[tuple[str, Callable[[], Any]]]:
             "options": {"defaultType": "spot"},
         })),
     ]
+
+
+def crypto_provider_status() -> dict[str, Any]:
+    """Public source policy safe to expose from the read-only market API."""
+    return {
+        "asset_class": "CRYPTO",
+        "primary_provider": PRIMARY_CRYPTO_PROVIDER,
+        "primary_market": "Spot",
+        "primary_rest_base_url": BINANCE_PUBLIC_API_URL,
+        "fallback_providers": list(CRYPTO_PROVIDER_FALLBACKS),
+        "authentication_required": False,
+        "api_key_configured": False,
+        "private_account_access": False,
+        "order_execution_enabled": False,
+        "selection_policy": "Use Binance first; fall back to OKX then Bybit only if Binance cannot supply all required timeframes.",
+    }
 
 
 def closed_ohlcv(
