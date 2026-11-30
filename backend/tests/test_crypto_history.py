@@ -19,7 +19,8 @@ def test_paginated_history_returns_same_provider_for_all_timeframes():
     days = 180
     rows = {}
     for timeframe, duration in TIMEFRAME_MS.items():
-        first = (now_ms - days * TIMEFRAME_MS["1d"])
+        total_days = days + 220  # EMA200 warm-up plus requested evaluation window
+        first = (now_ms - total_days * TIMEFRAME_MS["1d"])
         first = first - (first % duration)
         last_closed_open = now_ms - (now_ms % duration) - duration
         rows[timeframe] = [
@@ -39,7 +40,7 @@ def test_paginated_history_returns_same_provider_for_all_timeframes():
     assert pair == "BTC/USDT"
     assert set(frames) == {"1d", "4h", "1h"}
     assert all(coverage[key] >= 90 for key in coverage)
-    assert all(len(frames[key]) >= 0.9 * days * (TIMEFRAME_MS["1d"] / TIMEFRAME_MS[key]) for key in frames)
+    assert all(len(frames[key]) >= 0.9 * (days + 220) * (TIMEFRAME_MS["1d"] / TIMEFRAME_MS[key]) for key in frames)
     assert exchange.closed
 
 
