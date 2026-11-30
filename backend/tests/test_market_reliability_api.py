@@ -204,3 +204,23 @@ def test_cache_labels_crypto_fallback_by_actual_exchange():
     })
 
     assert market_data._cache_provider(snapshot) == "OKX"
+
+
+def test_cache_hit_does_not_mark_failed_upstream_as_recovered():
+    as_of = datetime.now(timezone.utc)
+    registry.record(
+        provider="Yahoo Finance", symbol="AAPL", latency_ms=25,
+        success=True, as_of=as_of,
+    )
+    registry.record(
+        provider="Yahoo Finance", symbol="AAPL", latency_ms=12,
+        success=False, error="HTTP 403", http_status=403,
+    )
+    registry.record(
+        provider="Yahoo Finance", symbol="AAPL", latency_ms=0,
+        success=True, as_of=as_of, cache_hit=True,
+    )
+
+    provider = market_health()["providers"]["Yahoo Finance"]
+    assert provider["status"] == "DEGRADADO"
+    assert provider["last_http_status"] == 403
