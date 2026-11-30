@@ -26,6 +26,7 @@ def metrics(
     return strategy.FrameMetrics(
         close=close, ema20=ema20, ema50=ema50, ema200=ema200,
         ema50_slope_up=ema50_slope_up,
+        ema50_slope_down=not ema50_slope_up,
         ema20_slope_up=ema20_slope_up,
         ema20_slope_down=ema20_slope_down,
         rsi14=rsi14, macd_hist=macd_hist,
