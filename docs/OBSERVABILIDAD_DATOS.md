@@ -1,0 +1,66 @@
+# Observabilidad de proveedores y persistencia del ledger
+
+Fecha: 30 de noviembre de 2026  
+Rama: feature/bloque-a-fiabilidad-datos
+
+## Resultado del diagnóstico de Binance desde Render
+
+**No se pudo verificar una respuesta HTTP 451/403 desde la región de Render en esta ejecución.** No se dispone aquí de logs de la instancia ni de shell/ejecución dentro del servicio. Los intentos de abrir Render y el host `data-api.binance.vision` desde este entorno no llegaron a establecer conexión; el contenedor de diagnóstico devolvió error DNS antes de HTTP. Esto no permite inferir el código que vería Render.
+
+El Blueprint (`render.yaml`) no especifica `region`; la región real debe confirmarse en Render Dashboard. Tampoco debe extrapolarse una prueba desde otra red al egress del servicio de Render.
+
+### Qué queda instrumentado
+
+El backend registra un evento JSON por activo y proveedor con:
+- `provider`, `symbol`, `latency_ms`, `success`, `cache_hit`.
+- `http_status` cuando CCXT/yfinance exponen el estado en la excepción o en la respuesta.
+- `error`, `timestamp` y `data_timestamp` del último dato validado.
+
+Para cripto, cada intento de Binance, OKX y Bybit queda registrado separadamente. Los errores finales incluyen códigos HTTP cuando son detectables. La ruta `GET /health/market` muestra por proveedor el último timestamp válido, estado, último error y último código HTTP. Los logs estructurados se escriben a stdout para que Render los recoja.
+
+### Interpretación de 451 y 403
+
+- **451:** si aparece desde la instancia Render, debe tratarse como rechazo de acceso por política/región del endpoint probado. No se debe cambiar de host a ciegas: registrar host, timestamp, proveedor, símbolo y respuesta; después validar el endpoint público alternativo documentado o usar los fallbacks configurados.
+- **403:** Binance documenta que puede corresponder a reglas del WAF, incluyendo límites de frecuencia o bloqueos de seguridad. Aplicar backoff y revisar el volumen de peticiones/IP; no insistir en bucle.
+- **429/418:** respetar `Retry-After` y suspender temporalmente el proveedor si aplica. El backoff implementado reduce reintentos, pero una mejora posterior puede interpretar explícitamente `Retry-After`.
+
+Documentación pública de Binance:
+- [Market Data Only URLs](https://github.com/binance/binance-spot-api-docs/blob/master/faqs/market_data_only.md)
+- [Spot REST API: HTTP return codes](https://github.com/binance/binance-spot-api-docs/blob/master/rest-api.md)
+- [FAQ de errores 403/WAF](https://www.binance.com/en/support/faq/detail/360004492232)
+
+**Criterio para cerrar el hallazgo regional:** ejecutar desde el mismo Web Service de Render un escaneo o una prueba de conectividad controlada; revisar el evento JSON en Render Logs. Confirmar el `region` en Dashboard. Adjuntar al cierre la respuesta concreta del endpoint `data-api.binance.vision` (host público de market-data-only) y no confundirla con una respuesta de `api.binance.com`.
+
+## Configuración de fiabilidad
+
+Variables configurables (también listadas en `.env.example`):
+
+| Variable | Default | Uso |
+|---|---:|---|
+| `MARKET_CACHE_TTL_SECONDS` | 180 | TTL del snapshot validado en memoria |
+| `MARKET_FETCH_RETRY_ATTEMPTS` | 2 | Intentos totales por snapshot |
+| `MARKET_FETCH_RETRY_BASE_SECONDS` | 0.35 | Base exponencial de espera con jitter |
+| `YAHOO_REQUEST_TIMEOUT_SECONDS` | 12 | Timeout de histórico yfinance |
+| `SCAN_MAX_CONCURRENCY` | 4 | Máximo de activos consultados a la vez |
+| `SCAN_ASSET_TIMEOUT_SECONDS` | 30 | Límite por símbolo en la petición scanner |
+
+La caché es deliberadamente local al proceso. No pretende compartir datos entre instancias ni ser una base histórica. Los errores no se convierten en cotizaciones ficticias.
+
+## Persistencia: ¿SQLite sobrevive a reinicios en Render?
+
+**No.** El ledger está en `backend/toro_bravo.db`, en el filesystem local del Web Service. Render documenta que el filesystem por defecto es efímero; los archivos locales —incluidas bases SQLite— se pierden al redeploy, restart y, en servicios gratuitos, al apagarse por inactividad. Los servicios gratuitos se duermen tras 15 minutos sin tráfico y normalmente tardan cerca de un minuto en despertar. Un disco persistente no está disponible para Web Services Free.
+
+Fuentes oficiales consultadas:
+- [Render FAQ: ephemeral filesystem y cold start](https://render.com/docs/faq)
+- [Render Free services: archivos locales y limitaciones](https://render.com/docs/free)
+- [Render Persistent Disks: requisitos y limitaciones](https://render.com/docs/disks)
+
+### Alternativas
+
+**Opción recomendada: Render Postgres.** Es la opción correcta para un ledger auditable y futuro multiusuario: transacciones ACID, restricciones, índices, aislamiento por usuario y RLS en el diseño de datos. Evita compartir un archivo SQLite entre instancias. El Postgres gratuito de Render expira a los 30 días y no debe tratarse como almacenamiento de producción; para conservar portafolios se requerirá un plan con persistencia y backups adecuados.
+
+**Alternativa de transición: Persistent Disk + SQLite.** Solo funciona con un Web Service de Render en plan pagado; el disco se monta en una ruta configurada y únicamente esa ruta es persistente. El disco se conecta a una sola instancia, impide escalar horizontalmente y deshabilita zero-downtime deploys. Puede servir para una sola instancia y bajo volumen, pero no resuelve multiusuario ni concurrencia avanzada.
+
+### Recomendación y alcance
+
+Recomiendo **Render Postgres** antes de habilitar escritura pública, especialmente porque el producto apunta a portafolios individuales. En este bloque no se cambia la base de datos, no se crea un disco, no se toca el Blueprint de persistencia y se mantiene `PAPER_TRADING_ENABLED=false` en Render. La migración requiere aprobación separada y pruebas de migración/rollback, aislamiento y consistencia del ledger.
