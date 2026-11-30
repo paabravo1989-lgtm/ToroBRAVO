@@ -2,7 +2,7 @@ name: Frontend build
 
 on:
   push:
-    branches: [main, restore/toro-bravo-1.0.0, feature/crypto-entry-exit-engine, feature/crypto-backtesting-engine]
+    branches: [main, restore/toro-bravo-1.0.0, feature/crypto-entry-exit-engine, feature/crypto-backtesting-engine, feature/crypto-walkforward-monte-carlo]
   pull_request:
     branches: [main]
 
