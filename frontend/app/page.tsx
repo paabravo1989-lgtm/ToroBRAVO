@@ -66,7 +66,7 @@ export default function Home(){
     const detail=data.detail||{};
     setRows([]);setErrors(detail.errors||[]);
     setScannerStatus(detail.status||"PROVEEDOR_NO_DISPONIBLE");
-    setScannerMessage(detail.message||detail||`Scanner respondió HTTP ${response.status}.`);
+    setScannerMessage(detail.message||(typeof detail==="string"?detail:JSON.stringify(detail))||`Scanner respondió HTTP ${response.status}.`);
     return;
    }
    setRows(data.items||[]);setErrors(data.errors||[]);
@@ -90,6 +90,7 @@ export default function Home(){
  async function load(){
   setNotice("");
   await Promise.allSettled([refreshHealth(),refreshScanner(),refreshAccount()]);
+  await refreshHealth();
  }
  useEffect(()=>{void load()},[horizon,market]);
  async function analyzeCrypto(){
@@ -158,7 +159,7 @@ export default function Home(){
    <p className="sub" role="status">{healthMessage}</p>
    <div className="metrics"><article><small>Mercados cubiertos</small><strong>04</strong><span>USA / ETF / MX / Crypto</span></article><article><small>Activos en universo</small><strong>22</strong><span>Lista inicial configurable</span></article><article><small>Horizontes</small><strong>03</strong><span>Swing / Mediano / Largo</span></article><article><small>Saldo simulado</small><strong>{account?Number(account.cash_ledger).toLocaleString("es-MX",{maximumFractionDigits:0}):"—"}</strong><span>{account?.account_currency||"MXN"} · ledger</span>{accountError&&<span className="down">{accountError}</span>}</article></div>
    <section className="panel">
-    <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={refreshScanner} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
+    <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={load} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
     <div className="filters"><label>Horizonte<select value={horizon} onChange={e=>setHorizon(e.target.value)}><option value="SWING">Swing trading</option><option value="MEDIUM">Mediano plazo</option><option value="LONG">Largo plazo</option></select></label><label>Mercado<select value={market} onChange={e=>setMarket(e.target.value)}><option value="ALL">Todos</option><option value="US_EQUITY">Acciones USA</option><option value="ETF">ETFs</option><option value="MX_EQUITY">Acciones México</option><option value="CRYPTO">Cripto</option></select></label></div>
     {notice&&<div className="notice">{notice}</div>}
     <div className="notice" role="status"><b>Estado del escáner: {scannerStatus}</b> — {scannerMessage}{lastDataTimestamp&&<span> · Último dato: {new Date(lastDataTimestamp).toLocaleString("es-MX")}</span>}</div>
