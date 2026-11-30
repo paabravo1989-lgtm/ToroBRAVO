@@ -153,6 +153,8 @@ class ProviderRegistry:
         logger.log(logging.INFO if success else logging.WARNING, json.dumps(payload, ensure_ascii=False, default=str))
 
     def snapshot(self, now: datetime | None = None) -> dict[str, Any]:
+        from .market_usage import provider_traffic
+
         now = now or utc_now()
         if now.tzinfo is None:
             now = now.replace(tzinfo=timezone.utc)
@@ -296,6 +298,4 @@ def record_provider_event(**kwargs: Any) -> None:
 
 
 def market_health() -> dict[str, Any]:
-    from .market_usage import provider_traffic
-
     return registry.snapshot()
