@@ -133,3 +133,18 @@ def test_backtest_is_read_only_and_has_summary_metrics():
     assert "profit_factor" in result["metrics"]
     assert "max_drawdown_realized_pct" in result["metrics"]
     assert result["assumptions"]["one_position_at_a_time"] is True
+
+
+
+def test_ema_warmup_is_excluded_from_evaluation_period():
+    frames = synthetic_frames(days=230)
+    result = run_crypto_backtest(
+        "BTC-USD",
+        frames,
+        "Test",
+        "BTC/USDT",
+        test_start_ms=220 * DAY,
+    )
+    assert result["period"]["calendar_days"] <= 10.1
+    assert result["period"]["warmup_candles_excluded"] == 220 * 24
+    assert result["period"]["candles_1h"] <= 10 * 24 + 1
