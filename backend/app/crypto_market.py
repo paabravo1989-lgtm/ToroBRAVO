@@ -81,12 +81,12 @@ def _exchange_factories() -> list[tuple[str, Callable[[], Any]]]:
         (PRIMARY_CRYPTO_PROVIDER, _create_binance_public_exchange),
         ("OKX", lambda: ccxt.okx({
             "enableRateLimit": True,
-            "timeout": 15_000,
+            "timeout": CCXT_REQUEST_TIMEOUT_MS,
             "options": {"defaultType": "spot"},
         })),
         ("Bybit", lambda: ccxt.bybit({
             "enableRateLimit": True,
-            "timeout": 15_000,
+            "timeout": CCXT_REQUEST_TIMEOUT_MS,
             "options": {"defaultType": "spot"},
         })),
     ]
