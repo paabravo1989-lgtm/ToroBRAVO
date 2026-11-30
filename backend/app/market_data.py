@@ -145,13 +145,16 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
         atr = _last_num(tr.rolling(14).mean())
         if atr is not None: atr_pct = atr / price * 100
     info = {}
+    info_started = time.perf_counter()
     try:
         info = ticker.get_info() or {}
     except Exception as exc:
         logging.getLogger("toro_bravo.market").warning(json.dumps({
             "event": "market_provider_auxiliary_error", "provider": "Yahoo Finance",
-            "symbol": inst.symbol, "operation": "fundamentals", "error": str(exc)[:240],
-            "http_status": _extract_http_status(exc),
+            "symbol": inst.symbol, "operation": "fundamentals",
+            "latency_ms": round((time.perf_counter() - info_started) * 1000, 2),
+            "error": str(exc)[:240], "http_status": _extract_http_status(exc),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
         }, ensure_ascii=False))
         info = {}
     def ratio(key):
