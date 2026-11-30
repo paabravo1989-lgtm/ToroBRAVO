@@ -20,16 +20,16 @@ if not logger.handlers:
     logger.addHandler(stdout_handler)
 logger.propagate = False
 
-_URL_CREDENTIALS_RE = re.compile(r"(?i)(https?://)[^\\s/@:]+:[^\\s/@]+@")
+_URL_CREDENTIALS_RE = re.compile(r"(?i)(https?://)[^\s/@:]+:[^\s/@]+@")
 _QUERY_SECRET_RE = re.compile(
-    r"(?i)([?&](?:api[_-]?key|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|signature|jwt)=)[^&#\\s]+"
+    r"(?i)([?&](?:api[_-]?key|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|signature|jwt)=)[^&#\s]+"
 )
 _HEADER_SECRET_RE = re.compile(
-    r"(?i)(\\b(?:authorization|proxy-authorization|cookie|set-cookie)\\b\\s*[:=]\\s*)(?:bearer\\s+)?[^\\s,;]+"
+    r"(?i)(\b(?:authorization|proxy-authorization|cookie|set-cookie)\b\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+"
 )
-_BEARER_SECRET_RE = re.compile(r"(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]+")
+_BEARER_SECRET_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
 _ASSIGNMENT_SECRET_RE = re.compile(
-    r"(?i)(\\b(?:api[_-]?key|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|passwd|signature|jwt)\\b\\s*[:=]\\s*)['\\\"]?[^& ,;\\s'\\\"]+"
+    r"(?i)(\b(?:api[_-]?key|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|passwd|signature|jwt)\b\s*[:=]\s*)['\"]?[^& ,;\s'\"]+"
 )
 
 
@@ -38,11 +38,11 @@ def sanitize_log_text(value: Any) -> str | None:
     if value is None:
         return None
     text = str(value)
-    text = _URL_CREDENTIALS_RE.sub(r"\\1[REDACTED]@", text)
-    text = _QUERY_SECRET_RE.sub(r"\\1[REDACTED]", text)
-    text = _HEADER_SECRET_RE.sub(r"\\1[REDACTED]", text)
+    text = _URL_CREDENTIALS_RE.sub(r"\1[REDACTED]@", text)
+    text = _QUERY_SECRET_RE.sub(r"\1[REDACTED]", text)
+    text = _HEADER_SECRET_RE.sub(r"\1[REDACTED]", text)
     text = _BEARER_SECRET_RE.sub("Bearer [REDACTED]", text)
-    text = _ASSIGNMENT_SECRET_RE.sub(r"\\1[REDACTED]", text)
+    text = _ASSIGNMENT_SECRET_RE.sub(r"\1[REDACTED]", text)
     return text
 
 
