@@ -40,3 +40,27 @@ Los cambios se registran por bloque funcional. Las fechas siguen el calendario U
 
 ### CI
 - El workflow frontend ejecuta `npm run test:unit` además de typecheck y build.
+
+## Unreleased — Bloque A2: endurecimiento de timeouts de clientes
+
+### Añadido
+- Timeout de Yahoo por request y deadline compartido por snapshot; la sesión limita también llamadas internas de timezone/cookie y get_info.
+- Timeout CCXT en milisegundos para Binance, OKX y Bybit, con enableRateLimit activo y deadline único para toda la cadena de fallback.
+- Validación de que dos intentos + backoff + margen de rate limiter caben dentro del timeout exterior de 15 s por activo.
+- Contadores in_flight_queries y orphaned_queries en /health/market y eventos estructurados market_query_started, market_query_orphaned, market_query_orphan_recovered y market_query_finished.
+- Degradación del estado de mercado al superar el umbral configurable de huérfanos.
+- Pruebas de timeouts simulados Yahoo/CCXT, recuperación del escaneo siguiente, umbral y limpieza de contadores.
+
+### Configuración
+- YAHOO_REQUEST_TIMEOUT_SECONDS=4
+- MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS=5.75
+- CCXT_REQUEST_TIMEOUT_MS=2500
+- MARKET_ORPHAN_DEGRADED_THRESHOLD=0
+- MARKET_FETCH_RETRY_ATTEMPTS=2
+- MARKET_FETCH_RETRY_BASE_SECONDS=0.35
+
+### Alcance conservado
+- No se modificó crypto_backtesting.py.
+- No se modificó SQLite ni se agregó dependencia.
+- PAPER_TRADING_ENABLED permanece false en render.yaml.
+- La prueba utiliza proveedores/transporte simulados; el comportamiento real de red debe verificarse en Render.
