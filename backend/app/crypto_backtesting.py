@@ -373,6 +373,7 @@ def run_crypto_backtest(
     provider: str,
     pair: str,
     config: BacktestConfig | None = None,
+    test_start_ms: int | None = None,
 ) -> dict[str, Any]:
     config = config or BacktestConfig()
     config.validate()
@@ -385,7 +386,14 @@ def run_crypto_backtest(
     equity = config.starting_capital
     equity_curve = [equity]
     trades: list[dict[str, Any]] = []
-    index = 0
+    if test_start_ms is None:
+        start_index = 0
+    else:
+        start_index = next(
+            (i for i, row in enumerate(signal_rows) if int(row["timestamp"]) >= test_start_ms),
+            len(signal_rows),
+        )
+    index = start_index
     while index < len(signal_rows) - 1:
         row = signal_rows[index]
         if row["signal"] not in {"LONG", "SHORT"} or pd.isna(row["atr14"]):
@@ -411,8 +419,11 @@ def run_crypto_backtest(
     losses = [value for value in pnls if value < 0]
     gross_wins = sum(wins)
     gross_losses = abs(sum(losses))
-    first_time = int(hourly_rows[0]["timestamp"])
-    last_time = int(hourly_rows[-1]["timestamp"])
+    if start_index >= len(hourly_rows) - 1:
+        raise ValueError("No hay velas suficientes dentro del periodo evaluado después del calentamiento.")
+    test_hourly_rows = hourly_rows[start_index:]
+    first_time = int(test_hourly_rows[0]["timestamp"])
+    last_time = int(test_hourly_rows[-1]["timestamp"])
     elapsed_days = max(0.0, (last_time - first_time) / TIMEFRAME_MS["1d"])
     net_return = (equity / config.starting_capital - 1) * 100
     annualized = None
@@ -428,7 +439,8 @@ def run_crypto_backtest(
             "start": datetime.fromtimestamp(first_time / 1000, timezone.utc).isoformat(),
             "end": datetime.fromtimestamp(last_time / 1000, timezone.utc).isoformat(),
             "calendar_days": round(elapsed_days, 2),
-            "candles_1h": len(hourly_rows),
+            "candles_1h": len(test_hourly_rows),
+            "warmup_candles_excluded": start_index,
         },
         "assumptions": {
             "starting_capital": config.starting_capital,
@@ -456,10 +468,10 @@ def run_crypto_backtest(
             "profit_factor": round(gross_wins / gross_losses, 4) if gross_losses else None,
             "expectancy_per_trade": round(float(np.mean(pnls)), 4) if trades else 0.0,
             "average_r_multiple": round(float(np.mean([t["r_multiple"] for t in trades])), 4) if trades else 0.0,
-            "max_drawdown_pct": _max_drawdown(equity_curve),
+            "max_drawdown_realized_pct": _max_drawdown(equity_curve),
             "ending_equity": round(equity, 4),
             "buy_and_hold_return_pct": round(
-                (float(hourly_rows[-1]["close"]) / float(hourly_rows[0]["open"]) - 1) * 100, 4
+                (float(test_hourly_rows[-1]["close"]) / float(test_hourly_rows[0]["open"]) - 1) * 100, 4
             ),
         },
         "trades": trades[-500:],
