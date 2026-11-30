@@ -29,3 +29,5 @@ services:
           type: web
           name: toro-bravo-api
           envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS
+        value: "90000"
