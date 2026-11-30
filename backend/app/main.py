@@ -10,7 +10,7 @@ from .universe import UNIVERSE
 from .market_data import fetch_snapshot
 from .scoring import score_snapshot
 from .store import init_db, create_order, account, set_starting_cash
-from .crypto_market import fetch_crypto_frames, fetch_crypto_history
+from .crypto_market import fetch_crypto_frames, fetch_crypto_history, crypto_provider_status
 from .crypto_backtesting import BacktestConfig, run_crypto_backtest
 from .crypto_validation import run_crypto_walk_forward
 from .crypto_strategy import analyze_crypto_frames
@@ -41,13 +41,27 @@ def health():
         "version":"1.0.0",
         "mode":"paper_only",
         "real_execution":False,
-        "paper_trading_enabled":paper_writes_enabled()
+        "paper_trading_enabled":paper_writes_enabled(),
+        "crypto_market_primary_provider":"Binance",
+        "crypto_market_authentication_required":False
     }
 
 @app.get("/universe")
 def universe(asset_class: AssetClass|None=None):
     items=UNIVERSE if asset_class is None else [x for x in UNIVERSE if x.asset_class==asset_class]
     return {"count":len(items),"items":items}
+
+@app.get("/market/providers")
+def market_providers():
+    """Describe configured public market-data sources; no private account access."""
+    return {
+        "crypto": crypto_provider_status(),
+        "equities_etfs_mexico": {
+            "primary_provider": "Yahoo Finance via yfinance",
+            "note": "The Binance provider is used for cryptoassets only.",
+        },
+    }
+
 
 @app.get("/market/quote/{symbol}")
 def quote(symbol:str):

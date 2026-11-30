@@ -17,7 +17,8 @@ Proyecto independiente de investigación bursátil y simulación de inversiones 
 - Backtesting histórico paginado (6 meses–3 años) con costes, slippage y controles de no anticipación.
 - Validación walk-forward con ventanas cronológicas no solapadas y Monte Carlo mediante bootstrap por bloques sobre operaciones fuera de muestra.
 - Entrada, invalidación, stop-loss, objetivos 1R/2R y tamaño teórico con riesgo configurable.
-- Fallback de datos cripto públicos Binance → OKX → Bybit mediante CCXT.
+- Binance Spot como proveedor principal de datos cripto públicos, con fallback OKX → Bybit mediante CCXT.
+- Opportunity Scanner, señales y backtesting cripto comparten la misma prioridad de proveedor; cada resultado identifica la fuente efectiva.
 - Paper trading persistente en SQLite para ejecución local.
 - Controles de efectivo disponible y tenencia disponible.
 - Migración SQL de referencia para Supabase.
@@ -47,13 +48,16 @@ uvicorn app.main:app --reload --port 8000
 ```
 Documentación API: http://127.0.0.1:8000/docs
 
+Crypto data providers:
+- GET /market/providers (Binance Spot público como principal; OKX y Bybit como respaldo)
+
 Crypto signals:
 - GET /crypto/signal/BTC-USD?capital=10000&risk_pct=1
 - GET /crypto/signals?capital=10000&risk_pct=1
 - GET /crypto/backtest/BTC-USD?days=365&capital=10000&risk_pct=1&fee_pct=0.1&slippage_bps=5
 - GET /crypto/validation/BTC-USD?days=1095&initial_window_days=365&test_window_days=90&simulations=1000&block_size=3
 
-See [docs/CRYPTO_SIGNAL_ENGINE.md](docs/CRYPTO_SIGNAL_ENGINE.md) for entry rules, [docs/CRYPTO_BACKTESTING.md](docs/CRYPTO_BACKTESTING.md) for historical simulation methodology, and [docs/CRYPTO_WALK_FORWARD_MONTE_CARLO.md](docs/CRYPTO_WALK_FORWARD_MONTE_CARLO.md) for out-of-sample robustness validation.
+See [docs/BINANCE_PUBLIC_MARKET.md](docs/BINANCE_PUBLIC_MARKET.md) for the Binance public market connection. See [docs/CRYPTO_SIGNAL_ENGINE.md](docs/CRYPTO_SIGNAL_ENGINE.md) for entry rules, [docs/CRYPTO_BACKTESTING.md](docs/CRYPTO_BACKTESTING.md) for historical simulation methodology, and [docs/CRYPTO_WALK_FORWARD_MONTE_CARLO.md](docs/CRYPTO_WALK_FORWARD_MONTE_CARLO.md) for out-of-sample robustness validation.
 
 ## Ejecutar frontend
 ```powershell

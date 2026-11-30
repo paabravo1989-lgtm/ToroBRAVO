@@ -1,7 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
-type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;blockers:string[];factors:Record<string,number>};
+type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;provider:string;blockers:string[];factors:Record<string,number>};
 type CryptoBacktest={symbol:string;provider:string;period:{start:string;end:string;calendar_days:number;candles_1h:number};metrics:{trades:number;winning_trades:number;losing_trades:number;win_rate_pct:number;net_pnl:number;net_return_pct:number;annualized_return_pct:number|null;profit_factor:number|null;expectancy_per_trade:number;average_r_multiple:number;max_drawdown_realized_pct:number;ending_equity:number;buy_and_hold_return_pct:number};trades:Array<{side:string;entry_time:number;exit_time:number;entry_price:number;exit_price:number;quantity:number;net_pnl:number;r_multiple:number;exit_reason:string}>;data_coverage_pct:Record<string,number>;assumptions:Record<string,any>;notice:string};
 type CryptoValidation={
  symbol:string;provider:string;execution_mode:string;
@@ -102,9 +102,9 @@ export default function Home(){
     <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={load} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
     <div className="filters"><label>Horizonte<select value={horizon} onChange={e=>setHorizon(e.target.value)}><option value="SWING">Swing trading</option><option value="MEDIUM">Mediano plazo</option><option value="LONG">Largo plazo</option></select></label><label>Mercado<select value={market} onChange={e=>setMarket(e.target.value)}><option value="ALL">Todos</option><option value="US_EQUITY">Acciones USA</option><option value="ETF">ETFs</option><option value="MX_EQUITY">Acciones México</option><option value="CRYPTO">Cripto</option></select></label></div>
     {notice&&<div className="notice">{notice}</div>}
-    <div className="tablewrap"><table><thead><tr><th>Activo</th><th>Precio</th><th>Variación</th><th>Score</th><th>Cobertura</th><th>Clasificación</th><th>Decisión</th></tr></thead><tbody>
-    {rows.map(x=><tr key={x.symbol}><td><b>{x.symbol}</b><small>{x.name}</small></td><td>{x.price.toFixed(2)} {x.currency}</td><td className={(x.change_pct||0)>=0?"up":"down"}>{x.change_pct==null?"—":x.change_pct.toFixed(2)+"%"}</td><td><b>{x.score.toFixed(1)}</b></td><td>{x.coverage.toFixed(0)}%</td><td>{x.classification}</td><td><span className={x.decision==="REVISAR"?"review":"blocked"}>{x.decision}</span></td></tr>)}
-    {!rows.length&&<tr><td colSpan={7}>{loading?"Consultando proveedor…":"Sin resultados. Verifica conexión y disponibilidad del proveedor."}</td></tr>}
+    <div className="tablewrap"><table><thead><tr><th>Activo</th><th>Fuente</th><th>Precio</th><th>Variación</th><th>Score</th><th>Cobertura</th><th>Clasificación</th><th>Decisión</th></tr></thead><tbody>
+    {rows.map(x=><tr key={x.symbol}><td><b>{x.symbol}</b><small>{x.name}</small></td><td><small>{x.provider}</small></td><td>{x.price.toFixed(2)} {x.currency}</td><td className={(x.change_pct||0)>=0?"up":"down"}>{x.change_pct==null?"—":x.change_pct.toFixed(2)+"%"}</td><td><b>{x.score.toFixed(1)}</b></td><td>{x.coverage.toFixed(0)}%</td><td>{x.classification}</td><td><span className={x.decision==="REVISAR"?"review":"blocked"}>{x.decision}</span></td></tr>)}
+    {!rows.length&&<tr><td colSpan={8}>{loading?"Consultando proveedor…":"Sin resultados. Verifica conexión y disponibilidad del proveedor."}</td></tr>}
     </tbody></table></div>
     {errors.length>0&&<details><summary>{errors.length} símbolos sin datos</summary>{errors.map(x=><p key={x.symbol}>{x.symbol}: {x.error}</p>)}</details>}
    </section>
