@@ -173,8 +173,11 @@ def test_scanner_enforces_per_asset_timeout(monkeypatch):
 
 def test_http_status_parser_handles_ccxt_url_style_errors():
     assert main._http_status_from_error(
-        "binance GET https://api.binance.com/api/v3/time 451 unavailable"
+        "binance GET https://data-api.binance.vision/api/v3/ping 451 unavailable"
     ) == 451
+    assert main._http_status_from_error(
+        "binance GET https://data-api.binance.vision/api/v3/ping 403 Forbidden"
+    ) == 403
 
 
 def test_retry_retries_once_then_recovers(monkeypatch):
