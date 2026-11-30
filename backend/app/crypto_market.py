@@ -154,7 +154,9 @@ def fetch_crypto_history(
     pair = normalize_crypto_pair(symbol)
     if now_ms is None:
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
-    start_ms = now_ms - days * TIMEFRAME_MS["1d"]
+    test_start_ms = now_ms - days * TIMEFRAME_MS["1d"]
+    warmup_days = 220  # EMA200 warm-up; these candles are excluded from reported P&L.
+    start_ms = test_start_ms - warmup_days * TIMEFRAME_MS["1d"]
     factories = exchange_factories or _exchange_factories()
     diagnostics: list[str] = []
     coverage: dict[str, float] = {}
@@ -199,7 +201,7 @@ def fetch_crypto_history(
 
                 candles = closed_ohlcv(raw_rows, timeframe, now_ms=now_ms)
                 candles = [row for row in candles if row[0] >= start_ms]
-                expected = max(1, int(days * TIMEFRAME_MS["1d"] / duration))
+                expected = max(1, int((days + warmup_days) * TIMEFRAME_MS["1d"] / duration))
                 coverage_pct = min(100.0, len(candles) / expected * 100.0)
                 provider_coverage[timeframe] = round(coverage_pct, 2)
                 # Do not report a backtest as representative when too many bars
