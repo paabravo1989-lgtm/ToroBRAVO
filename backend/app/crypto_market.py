@@ -158,11 +158,13 @@ def fetch_crypto_frames(
         now_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
     factories = exchange_factories or _exchange_factories()
     diagnostics: list[str] = []
+    # One shared deadline covers Binance -> OKX -> Bybit, not each exchange.
+    chain_deadline = time.monotonic() + MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS
 
     for provider_name, factory in factories:
         exchange = None
         provider_started = time.perf_counter()
-        attempt_deadline = provider_started + MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS
+        attempt_deadline = chain_deadline
         try:
             if time.monotonic() >= attempt_deadline:
                 break
