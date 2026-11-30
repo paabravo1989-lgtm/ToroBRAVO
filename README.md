@@ -13,6 +13,9 @@ Proyecto independiente de investigación bursátil y simulación de inversiones 
 - Screener técnico multi-horizonte con RSI, EMA, SMA, ATR, volumen relativo.
 - Capa fundamental inicial cuando el proveedor publica datos (P/E, ROE, crecimiento, márgenes y flujo de efectivo).
 - Ranking explicable con cobertura de datos y bloqueos.
+- Crypto Signal Engine con decisiones LONG / SHORT / WAIT sobre 1D, 4H y 1H.
+- Entrada, invalidación, stop-loss, objetivos 1R/2R y tamaño teórico con riesgo configurable.
+- Fallback de datos cripto públicos Binance → OKX → Bybit mediante CCXT.
 - Paper trading persistente en SQLite para ejecución local.
 - Controles de efectivo disponible y tenencia disponible.
 - Migración SQL de referencia para Supabase.
@@ -42,6 +45,12 @@ uvicorn app.main:app --reload --port 8000
 ```
 Documentación API: http://127.0.0.1:8000/docs
 
+Crypto signals:
+- GET /crypto/signal/BTC-USD?capital=10000&risk_pct=1
+- GET /crypto/signals?capital=10000&risk_pct=1
+
+See [docs/CRYPTO_SIGNAL_ENGINE.md](docs/CRYPTO_SIGNAL_ENGINE.md) for entry, exit and validation rules.
+
 ## Ejecutar frontend
 ```powershell
 cd frontend
@@ -68,7 +77,7 @@ Los tickers mexicanos pueden requerir ajuste según serie, listado y cobertura d
 ## Próximas fases
 1. Sustituir/añadir proveedores de datos con licencia contractual y SLA.
 2. Integrar fundamentales oficiales SEC/XBRL y reportes BMV.
-3. Backtesting sin sesgo de anticipación, con costes y walk-forward.
+3. Backtesting cripto con costes, slippage, análisis de look-ahead, significancia estadística y walk-forward.
 4. Servicio de alertas y trabajos programados.
 5. Autenticación multiusuario y despliegue seguro.
 6. Conectar Supabase Auth, portafolios persistentes y ledger por usuario.
