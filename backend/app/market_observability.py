@@ -6,11 +6,14 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import sys
 import threading
 from datetime import datetime, timezone
 from typing import Any
+
+from .market_usage import provider_traffic
 
 logger = logging.getLogger("toro_bravo.market")
 logger.setLevel(logging.INFO)
@@ -164,8 +167,8 @@ class ProviderRegistry:
             if item is None:
                 providers[name] = {
                     "provider": name,
-                    "status": "DEGRADADO",
-                    "reason": "SIN_DATOS_VERIFICADOS_DESDE_ARRANQUE",
+                    "status": "SIN_DATOS",
+                    "reason": "SIN_CONSULTAS_DESDE_ARRANQUE",
                     "last_valid_data_at": None,
                     "last_success_at": None,
                     "last_error_at": None,
@@ -189,8 +192,8 @@ class ProviderRegistry:
             last_error_at = item.get("last_error_at")
             reason = "DATOS_RECIENTES"
             if last_valid_dt is None:
-                status = "CAIDO" if last_error_at else "DEGRADADO"
-                reason = "SIN_DATOS_VALIDOS"
+                status = "CAIDO" if last_error_at else "SIN_DATOS"
+                reason = "CONSULTAS_FALLIDAS_SIN_DATO_VALIDO" if last_error_at else "SIN_CONSULTAS_DESDE_ARRANQUE"
             else:
                 age = max(0.0, (now - last_valid_dt).total_seconds())
                 if age > MAX_AGE_SECONDS[name]:
@@ -213,25 +216,60 @@ class ProviderRegistry:
         crypto_items = [providers[name] for name in ("Binance", "OKX", "Bybit")]
         primary_status = providers["Binance"]["status"]
         usable_fallback = any(x["status"] == "OK" for x in crypto_items[1:])
+        crypto_states = [item["status"] for item in crypto_items]
         if primary_status == "OK":
             crypto_status = "OK"
         elif usable_fallback:
             crypto_status = "DEGRADADO"
-        elif all(x["status"] == "CAIDO" for x in crypto_items):
+        elif all(state == "SIN_DATOS" for state in crypto_states):
+            crypto_status = "SIN_DATOS"
+        elif any(state == "CAIDO" for state in crypto_states):
             crypto_status = "CAIDO"
         else:
             crypto_status = "DEGRADADO"
 
         if yahoo_status == "OK" and crypto_status == "OK":
             overall = "OK"
+        elif yahoo_status == "SIN_DATOS" and crypto_status == "SIN_DATOS":
+            overall = "SIN_DATOS"
         elif yahoo_status == "CAIDO" and crypto_status == "CAIDO":
             overall = "CAIDO"
         else:
             overall = "DEGRADADO"
 
+        usage = provider_traffic()
+        totals = usage["totals_last_hour"]
+        request_warning_threshold = max(
+            1, int(os.getenv("MARKET_OUTBOUND_REQUESTS_PER_HOUR_WARNING", "250"))
+        )
+        response_bytes_warning_threshold = max(
+            1, int(os.getenv("MARKET_RESPONSE_BYTES_PER_HOUR_WARNING", str(25 * 1024 * 1024)))
+        )
+        request_warning = totals["request_count_last_hour"] > request_warning_threshold
+        response_warning = (
+            totals["response_bytes_received_last_hour"] > response_bytes_warning_threshold
+        )
+        consumption_warning = request_warning or response_warning
+        if consumption_warning and overall != "CAIDO":
+            overall = "DEGRADADO"
+
         return {
             "status": overall,
             "checked_at": as_iso(now),
+            "consumption": {
+                **usage,
+                "warning": consumption_warning,
+                "warning_reasons": [
+                    reason for reason, active in (
+                        ("OUTBOUND_REQUESTS_PER_HOUR_THRESHOLD", request_warning),
+                        ("RESPONSE_BYTES_PER_HOUR_THRESHOLD", response_warning),
+                    ) if active
+                ],
+                "thresholds": {
+                    "requests_per_hour": request_warning_threshold,
+                    "response_bytes_per_hour": response_bytes_warning_threshold,
+                },
+            },
             "markets": {
                 "equities_etfs_mexico": {
                     "status": yahoo_status,
