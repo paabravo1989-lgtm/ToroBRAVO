@@ -49,6 +49,8 @@ def test_structured_market_log_redacts_keys_tokens_auth_and_url_credentials():
         "provider",
         "symbol",
         "latency_ms",
+        "in_flight_queries",
+        "orphaned_queries",
         "success",
         "cache_hit",
         "http_status",
