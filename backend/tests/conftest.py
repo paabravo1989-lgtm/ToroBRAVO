@@ -2,10 +2,13 @@
 import pytest
 
 from app.market_data import clear_snapshot_cache
+from app.market_observability import query_tracker
 
 
 @pytest.fixture(autouse=True)
 def isolate_market_snapshot_cache():
     clear_snapshot_cache()
+    query_tracker.reset()
     yield
     clear_snapshot_cache()
+    query_tracker.reset()
