@@ -12,6 +12,7 @@ from .scoring import score_snapshot
 from .store import init_db, create_order, account, set_starting_cash
 from .crypto_market import fetch_crypto_frames, fetch_crypto_history
 from .crypto_backtesting import BacktestConfig, run_crypto_backtest
+from .crypto_validation import run_crypto_walk_forward
 from .crypto_strategy import analyze_crypto_frames
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
@@ -161,6 +162,55 @@ def crypto_backtest(
         raise HTTPException(status_code=502, detail=str(e))
     except Exception as e:
         raise HTTPException(status_code=502, detail=f"Crypto backtest unavailable: {type(e).__name__}")
+
+
+
+@app.get("/crypto/validation/{symbol}")
+def crypto_validation(
+    symbol: str,
+    days: int = Query(default=1095, ge=730, le=1095),
+    initial_window_days: int = Query(default=365, ge=180, le=730),
+    test_window_days: int = Query(default=90, ge=30, le=180),
+    capital: float = Query(default=10_000.0, gt=0, le=1_000_000_000),
+    risk_pct: float = Query(default=1.0, ge=0.1, le=2.0),
+    fee_pct: float = Query(default=0.10, ge=0, le=1),
+    slippage_bps: float = Query(default=5.0, ge=0, le=100),
+    simulations: int = Query(default=1000, ge=100, le=10_000),
+    block_size: int = Query(default=3, ge=1, le=20),
+):
+    """Walk-forward validation plus block-bootstrap Monte Carlo. Research only."""
+    try:
+        evaluation_end_ms = int(datetime.now(timezone.utc).timestamp() * 1000)
+        evaluation_start_ms = evaluation_end_ms - days * 86_400_000
+        frames, provider, pair, coverage = fetch_crypto_history(symbol, days=days)
+        config = BacktestConfig(
+            starting_capital=capital,
+            risk_pct=risk_pct,
+            fee_pct=fee_pct,
+            slippage_bps=slippage_bps,
+        )
+        result = run_crypto_walk_forward(
+            symbol=symbol,
+            frames=frames,
+            provider=provider,
+            pair=pair,
+            config=config,
+            evaluation_start_ms=evaluation_start_ms,
+            evaluation_end_ms=evaluation_end_ms,
+            initial_window_days=initial_window_days,
+            test_window_days=test_window_days,
+            monte_carlo_simulations=simulations,
+            monte_carlo_block_size=block_size,
+        )
+        result["data_coverage_pct"] = coverage
+        result["data_coverage_scope"] = "Periodo solicitado + 220 días de calentamiento EMA200"
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Crypto validation unavailable: {type(e).__name__}")
 
 
 @app.get("/paper/account")
