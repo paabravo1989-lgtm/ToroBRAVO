@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 import threading
 from datetime import datetime, timezone
@@ -18,6 +19,32 @@ if not logger.handlers:
     stdout_handler.setLevel(logging.INFO)
     logger.addHandler(stdout_handler)
 logger.propagate = False
+
+_URL_CREDENTIALS_RE = re.compile(r"(?i)(https?://)[^\\s/@:]+:[^\\s/@]+@")
+_QUERY_SECRET_RE = re.compile(
+    r"(?i)([?&](?:api[_-]?key|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|signature|jwt)=)[^&#\\s]+"
+)
+_HEADER_SECRET_RE = re.compile(
+    r"(?i)(\\b(?:authorization|proxy-authorization|cookie|set-cookie)\\b\\s*[:=]\\s*)(?:bearer\\s+)?[^\\s,;]+"
+)
+_BEARER_SECRET_RE = re.compile(r"(?i)\\bbearer\\s+[A-Za-z0-9._~+/=-]+")
+_ASSIGNMENT_SECRET_RE = re.compile(
+    r"(?i)(\\b(?:api[_-]?key|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|passwd|signature|jwt)\\b\\s*[:=]\\s*)['\\\"]?[^& ,;\\s'\\\"]+"
+)
+
+
+def sanitize_log_text(value: Any) -> str | None:
+    """Redact credentials, authorization material, and sensitive URL parameters."""
+    if value is None:
+        return None
+    text = str(value)
+    text = _URL_CREDENTIALS_RE.sub(r"\\1[REDACTED]@", text)
+    text = _QUERY_SECRET_RE.sub(r"\\1[REDACTED]", text)
+    text = _HEADER_SECRET_RE.sub(r"\\1[REDACTED]", text)
+    text = _BEARER_SECRET_RE.sub("Bearer [REDACTED]", text)
+    text = _ASSIGNMENT_SECRET_RE.sub(r"\\1[REDACTED]", text)
+    return text
+
 
 PROVIDERS = ("Yahoo Finance", "Binance", "OKX", "Bybit")
 MAX_AGE_SECONDS = {
@@ -74,9 +101,12 @@ class ProviderRegistry:
         cache_hit: bool = False,
     ) -> None:
         provider_name = normalize_provider(provider)
+        safe_provider = sanitize_log_text(provider_name) or "Unknown"
+        safe_symbol = sanitize_log_text(symbol) or "Unknown"
+        safe_error = sanitize_log_text(error)
         now = utc_now()
         with self._lock:
-            item = self._events.setdefault(provider_name, {
+            item = self._events.setdefault(safe_provider, {
                 "provider": provider_name,
                 "last_valid_data_at": None,
                 "last_success_at": None,
@@ -88,7 +118,7 @@ class ProviderRegistry:
                 "success_count": 0,
                 "error_count": 0,
             })
-            item["last_symbol"] = symbol
+            item["last_symbol"] = safe_symbol
             item["last_latency_ms"] = round(max(0.0, latency_ms), 2)
             if success:
                 item["success_count"] += 1
@@ -104,19 +134,19 @@ class ProviderRegistry:
             else:
                 item["error_count"] += 1
                 item["last_error_at"] = as_iso(now)
-                item["last_error"] = error
+                item["last_error"] = safe_error
                 item["last_http_status"] = http_status
 
         payload = {
             "event": "market_provider_result",
             "timestamp": as_iso(now),
-            "provider": provider_name,
-            "symbol": symbol,
+            "provider": safe_provider,
+            "symbol": safe_symbol,
             "latency_ms": round(max(0.0, latency_ms), 2),
             "success": success,
             "cache_hit": cache_hit,
             "http_status": http_status,
-            "error": error,
+            "error": safe_error,
             "data_timestamp": as_iso(as_of),
         }
         logger.log(logging.INFO if success else logging.WARNING, json.dumps(payload, ensure_ascii=False, default=str))
