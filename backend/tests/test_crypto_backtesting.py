@@ -100,7 +100,7 @@ def test_tp1_closes_half_and_remaining_exits_at_breakeven():
 def test_fees_and_slippage_reduce_trade_pnl():
     bars = rows_for_path([
         (100, 100.5, 99.5, 100),
-        (100, 102, 99.5, 101.7),
+        (100, 102, 100.2, 101.7),
         (101.8, 104, 101.1, 103.5),  # TP2
     ])
     free = _simulate_trade(
