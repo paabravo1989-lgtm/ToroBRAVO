@@ -12,6 +12,7 @@ import time
 
 import ccxt
 from .market_observability import record_provider_event
+from .market_usage import estimate_request_bytes, record_provider_request
 
 TIMEFRAME_MS = {"1d": 86_400_000, "4h": 14_400_000, "1h": 3_600_000}
 BINANCE_PUBLIC_API_URL = "https://data-api.binance.vision/api/v3"
@@ -91,6 +92,54 @@ def _exchange_factories() -> list[tuple[str, Callable[[], Any]]]:
     ]
 
 
+def _install_exchange_traffic_hook(exchange: Any, provider: str, symbol: str) -> None:
+    """Capture outbound HTTP calls and response byte sizes for a CCXT instance."""
+    if getattr(exchange, "_toro_bravo_traffic_hook", False) or not hasattr(exchange, "fetch"):
+        return
+    original_fetch = exchange.fetch
+    exchange.enableLastHttpResponse = True
+
+    def measured_fetch(url, method="GET", headers=None, body=None):
+        request_bytes = estimate_request_bytes(method, url, headers, body)
+        started = time.perf_counter()
+        status = None
+        response_bytes = 0
+        success = False
+        try:
+            result = original_fetch(url, method, headers, body)
+            status = getattr(exchange, "last_http_status", None)
+            raw_response = getattr(exchange, "last_http_response", None)
+            if raw_response is not None:
+                response_bytes = len(
+                    raw_response if isinstance(raw_response, bytes)
+                    else str(raw_response).encode("utf-8")
+                )
+            success = True
+            return result
+        except Exception as exc:
+            status = _extract_http_status(exc)
+            raw_response = getattr(exchange, "last_http_response", None)
+            if raw_response is not None:
+                response_bytes = len(
+                    raw_response if isinstance(raw_response, bytes)
+                    else str(raw_response).encode("utf-8")
+                )
+            raise
+        finally:
+            record_provider_request(
+                provider=provider,
+                symbol=symbol,
+                request_bytes_sent=request_bytes,
+                response_bytes_received=response_bytes,
+                latency_ms=(time.perf_counter() - started) * 1000,
+                success=success,
+                http_status=status,
+            )
+
+    exchange.fetch = measured_fetch
+    exchange._toro_bravo_traffic_hook = True
+
+
 def crypto_provider_status() -> dict[str, Any]:
     """Public source policy safe to expose from the read-only market API."""
     return {
@@ -163,9 +212,14 @@ def fetch_crypto_frames(
         provider_started = time.perf_counter()
         try:
             exchange = factory()
+            _install_exchange_traffic_hook(exchange, provider_name, pair)
             frames: dict[str, list[list[float]]] = {}
             for timeframe in TIMEFRAMES:
-                raw = exchange.fetch_ohlcv(pair, timeframe=timeframe, limit=300)
+                # Minimum closed bars required for the 200-period daily SMA,
+                # 4H context, and 1H entry checks; no blanket 300-bar download.
+                raw = exchange.fetch_ohlcv(
+                    pair, timeframe=timeframe, limit=REQUIRED_CANDLES[timeframe]
+                )
                 candles = closed_ohlcv(raw, timeframe, now_ms=now_ms)
                 minimum = REQUIRED_CANDLES[timeframe]
                 if len(candles) < minimum:
