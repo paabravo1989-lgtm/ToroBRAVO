@@ -86,7 +86,7 @@ def test_stop_precedes_target_when_both_touched_same_candle():
 def test_tp1_closes_half_and_remaining_exits_at_breakeven():
     bars = rows_for_path([
         (100, 100.5, 99.5, 100),
-        (100, 102, 99.5, 101.7),  # TP1, no breakeven touched in same candle
+        (100, 102, 100.2, 101.7),  # TP1, no breakeven touched in same candle
         (101.5, 102, 100, 101),  # next candle crosses moved stop at entry
     ])
     trade = _simulate_trade(
