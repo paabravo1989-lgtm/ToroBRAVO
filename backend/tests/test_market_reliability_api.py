@@ -17,6 +17,7 @@ def reset_provider_state(monkeypatch):
     registry.reset()
     monkeypatch.setattr(market_data, "_FETCH_RETRY_ATTEMPTS", 1)
     monkeypatch.setattr(market_data, "_CACHE_TTL_SECONDS", 180.0)
+    monkeypatch.setattr(market_data, "_CACHE_TTL_BY_HORIZON_SECONDS", {"SWING": 180.0, "MEDIUM": 180.0, "LONG": 180.0})
     yield
     market_data.clear_snapshot_cache()
     registry.reset()
