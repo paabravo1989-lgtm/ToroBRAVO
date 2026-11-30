@@ -142,6 +142,7 @@ def crypto_backtest(
 ):
     """Run an on-demand historical simulation. This endpoint never places orders."""
     try:
+        test_start_ms = int(datetime.now(timezone.utc).timestamp() * 1000) - days * 86_400_000
         frames, provider, pair, coverage = fetch_crypto_history(symbol, days=days)
         config = BacktestConfig(
             starting_capital=capital,
@@ -149,7 +150,7 @@ def crypto_backtest(
             fee_pct=fee_pct,
             slippage_bps=slippage_bps,
         )
-        result = run_crypto_backtest(symbol, frames, provider, pair, config)
+        result = run_crypto_backtest(symbol, frames, provider, pair, config, test_start_ms=test_start_ms)
         result["requested_days"] = days
         result["data_coverage_pct"] = coverage
         return result
