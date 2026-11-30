@@ -8,10 +8,15 @@ import threading
 import time
 
 import pandas as pd
+import requests
 from .universe import UNIVERSE
 from .models import MarketSnapshot, AssetClass
 from .crypto_market import fetch_crypto_frames, TIMEFRAME_MS
 from .market_observability import record_provider_event, sanitize_log_text
+from .market_timeouts import (
+    MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS,
+    YAHOO_REQUEST_TIMEOUT_SECONDS,
+)
 
 def _last_num(series):
     try:
@@ -103,6 +108,67 @@ def _fetch_crypto_snapshot(inst) -> MarketSnapshot:
     )
 
 
+class _DeadlineRequestsSession(requests.Session):
+    """requests-compatible yfinance session with a shared wall-clock budget."""
+
+    def __init__(self, *, request_timeout_seconds: float, total_budget_seconds: float):
+        super().__init__()
+        self._request_timeout_seconds = max(0.05, request_timeout_seconds)
+        self._deadline = time.monotonic() + max(0.1, total_budget_seconds)
+
+    def request(self, method, url, **kwargs):
+        remaining = self._deadline - time.monotonic()
+        if remaining <= 0:
+            raise requests.Timeout("Yahoo client attempt deadline exceeded")
+        cap = min(self._request_timeout_seconds, remaining)
+        requested = kwargs.get("timeout")
+        if isinstance(requested, tuple):
+            kwargs["timeout"] = tuple(
+                min(float(value), cap) if value is not None else cap
+                for value in requested
+            )
+        elif requested is None:
+            kwargs["timeout"] = cap
+        else:
+            kwargs["timeout"] = min(float(requested), cap)
+        return super().request(method, url, **kwargs)
+
+
+def _fetch_yahoo_data(yf, symbol: str):
+    """Fetch history and optional quote metadata under one bounded HTTP session.
+
+    yfinance 1.7.0 exposes timeout on Ticker.history/download, but not on
+    Ticker.get_info. Its internal timezone/cookie/info calls can also use
+    larger defaults. The session caps every HTTP request and shares a single
+    total budget across those calls.
+    """
+    with _DeadlineRequestsSession(
+        request_timeout_seconds=YAHOO_REQUEST_TIMEOUT_SECONDS,
+        total_budget_seconds=MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS,
+    ) as session:
+        ticker = yf.Ticker(symbol, session=session)
+        history = ticker.history(
+            period="1y",
+            interval="1d",
+            auto_adjust=True,
+            timeout=YAHOO_REQUEST_TIMEOUT_SECONDS,
+        )
+        try:
+            info = ticker.get_info() or {}
+        except Exception as exc:
+            logging.getLogger("toro_bravo.market").warning(json.dumps({
+                "event": "market_provider_auxiliary_error",
+                "provider": "Yahoo Finance",
+                "symbol": symbol,
+                "operation": "fundamentals",
+                "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"),
+                "http_status": _extract_http_status(exc),
+                "timestamp": datetime.now(timezone.utc).isoformat(),
+            }, ensure_ascii=False))
+            info = {}
+    return history, info
+
+
 def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
     inst = next((x for x in UNIVERSE if x.symbol.upper() == symbol.upper()), None)
     if inst is None:
@@ -113,8 +179,7 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
         import yfinance as yf
     except ImportError as exc:
         raise RuntimeError('Falta instalar yfinance. Ejecuta: pip install -r requirements.txt') from exc
-    ticker = yf.Ticker(inst.symbol)
-    hist = ticker.history(period="1y", interval="1d", auto_adjust=True, timeout=float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12")))
+    hist, info = _fetch_yahoo_data(yf, inst.symbol)
     if hist is None or hist.empty or "Close" not in hist:
         raise RuntimeError(f"El proveedor no devolvió histórico para {symbol}")
     close = hist["Close"].dropna()
@@ -144,19 +209,6 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
         ], axis=1).max(axis=1)
         atr = _last_num(tr.rolling(14).mean())
         if atr is not None: atr_pct = atr / price * 100
-    info = {}
-    info_started = time.perf_counter()
-    try:
-        info = ticker.get_info() or {}
-    except Exception as exc:
-        logging.getLogger("toro_bravo.market").warning(json.dumps({
-            "event": "market_provider_auxiliary_error", "provider": "Yahoo Finance",
-            "symbol": inst.symbol, "operation": "fundamentals",
-            "latency_ms": round((time.perf_counter() - info_started) * 1000, 2),
-            "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"), "http_status": _extract_http_status(exc),
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-        }, ensure_ascii=False))
-        info = {}
     def ratio(key):
         v = info.get(key)
         try: return float(v) if v is not None else None
@@ -184,7 +236,6 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
 _CACHE_TTL_SECONDS = max(0.0, float(os.getenv("MARKET_CACHE_TTL_SECONDS", "180")))
 _FETCH_RETRY_ATTEMPTS = max(1, int(os.getenv("MARKET_FETCH_RETRY_ATTEMPTS", "2")))
 _FETCH_RETRY_BASE_SECONDS = max(0.0, float(os.getenv("MARKET_FETCH_RETRY_BASE_SECONDS", "0.35")))
-_YAHOO_TIMEOUT_SECONDS = max(1.0, float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12")))
 _cache_lock = threading.RLock()
 _snapshot_cache: dict[str, tuple[float, MarketSnapshot]] = {}
 
