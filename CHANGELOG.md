@@ -1,0 +1,26 @@
+# Changelog
+
+Los cambios se registran por bloque funcional. Las fechas siguen el calendario UTC del repositorio.
+
+## Unreleased — Bloque A: fiabilidad de datos
+
+### Añadido
+- Registro JSON estructurado de eventos por símbolo y proveedor, con latencia, error, código HTTP y timestamp del dato.
+- Endpoints separados `/health/api` y `/health/market`, más resumen `/health`.
+- Estados de mercado `OK`, `DEGRADADO` y `CAIDO`, con último timestamp válido por proveedor.
+- Cache TTL de snapshots en memoria, reintentos con backoff exponencial y jitter, timeout por activo y límite global de concurrencia del scanner.
+- Estados explícitos del scanner: `COMPLETO`, `PARCIAL`, `SIN_OPORTUNIDADES`; HTTP 503 cuando todos los activos fallan.
+- Errores individuales visibles en el dashboard y timestamp del último dato.
+- Reintentos de health al despertar el servicio de Render; el estado inicial es `INICIANDO`, no CHECKING.
+- Carga independiente de health, scanner y ledger.
+- Pruebas de fallo total, fallo parcial, recuperación, caché, reintentos, timeout y concurrencia.
+
+### Cambiado
+- La interfaz reporta el estado real de API y proveedores sin bloquear el saldo por un fallo del scanner.
+- Los errores por proveedor cripto identifican el intento Binance / OKX / Bybit y extraen HTTP status cuando está disponible.
+
+### No implementado deliberadamente
+- No se modificó `crypto_backtesting.py` ni el motor de backtest.
+- No se cambió SQLite, no se creó Persistent Disk ni base Postgres.
+- No se habilitó paper trading público.
+- No se afirma que Render reciba 451/403 desde Binance: requiere comprobar logs desde el Web Service y su región.
