@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+import threading
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -129,3 +131,47 @@ def test_snapshot_cache_prevents_repeated_provider_calls(monkeypatch):
 
     assert first.price == second.price
     assert calls["count"] == 1
+
+
+def test_scanner_limits_provider_concurrency(monkeypatch):
+    active = {"count": 0, "peak": 0}
+    lock = threading.Lock()
+
+    def delayed(symbol: str):
+        with lock:
+            active["count"] += 1
+            active["peak"] = max(active["peak"], active["count"])
+        time.sleep(0.04)
+        with lock:
+            active["count"] -= 1
+        return snapshot_for(symbol)
+
+    monkeypatch.setattr(main, "fetch_snapshot", delayed)
+    monkeypatch.setattr(main, "SCAN_MAX_CONCURRENCY", 2)
+    monkeypatch.setattr(main, "SCAN_ASSET_TIMEOUT_SECONDS", 2.0)
+    response = TestClient(main.app).get("/scan?symbols=AAPL,MSFT,NVDA,AMZN")
+
+    assert response.status_code == 200
+    assert active["peak"] <= 2
+    assert active["peak"] == 2
+
+
+def test_scanner_enforces_per_asset_timeout(monkeypatch):
+    def too_slow(_symbol: str):
+        time.sleep(0.08)
+        return snapshot_for("AAPL")
+
+    monkeypatch.setattr(main, "fetch_snapshot", too_slow)
+    monkeypatch.setattr(main, "SCAN_ASSET_TIMEOUT_SECONDS", 0.01)
+    response = TestClient(main.app).get("/scan?symbols=AAPL")
+
+    assert response.status_code == 503
+    error = response.json()["detail"]["errors"][0]
+    assert error["error_type"] == "TimeoutError"
+    assert "Timeout" in error["error"]
+
+
+def test_http_status_parser_handles_ccxt_url_style_errors():
+    assert main._http_status_from_error(
+        "binance GET https://api.binance.com/api/v3/time 451 unavailable"
+    ) == 451
