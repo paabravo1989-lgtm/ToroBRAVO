@@ -1,46 +1,53 @@
-# Project status
+# Estado del proyecto
 
-Last updated: 2026-11-30
+Actualizado: 30 de noviembre de 2026
 
-## Verified in this repository
+## Repositorio
 
-- Public GitHub repository: paabravo1989-lgtm/ToroBRAVO.
-- Default branch: main.
-- Repository was empty at the time development began in this recovery session.
-- Initial README, security templates, FastAPI backend, indicator engine and tests are being added as a clean reconstruction.
+- Repositorio: paabravo1989-lgtm/ToroBRAVO.
+- Visibilidad: público.
+- Rama principal: main.
+- El repositorio estaba vacío al iniciar esta recuperación.
 
-## Historical project context retained from prior work
+## Contexto del proyecto anterior
 
-The prior local project was reported to run a FastAPI backend and a Next.js/TypeScript frontend. Previous tests were described for BTC/USDT at 4h with EMA 9/21/50/200, RSI, MACD, relative volume and a heuristic score. Ollama/Qwen and a Supabase project were also discussed.
+El desarrollo local anterior fue descrito como un backend FastAPI y frontend Next.js/TypeScript. Se reportaron pruebas previas para BTC/USDT en 4h con EMA 9/21/50/200, RSI, MACD, volumen relativo y puntuación heurística. También se trabajó con Ollama/Qwen y se creó un proyecto Supabase.
 
-Those historical reports are not proof that the original source code or its full implementation has been recovered. The original source files were not found in the GitHub account during this recovery review.
+Estos antecedentes conservan las decisiones y pruebas informadas durante el trabajo anterior; no demuestran que el código fuente original haya sido recuperado. No se encontró el código anterior en los repositorios de GitHub accesibles durante la revisión.
 
-## Current reconstruction baseline
+## Reconstrucción publicada
 
-- Public market data adapter: Binance through CCXT.
-- Backend framework: FastAPI.
-- Initial indicators: EMA 9/21/50/200, RSI(14), MACD(12,26,9), relative volume.
-- Initial score: deterministic heuristic with visible component breakdown; not a probability.
-- Initial scope: market data and analysis only; no exchange order execution.
-- Automated tests: indicator and score invariants.
+- FastAPI con endpoint de salud.
+- Adaptador de datos públicos Binance mediante CCXT.
+- Endpoint OHLCV.
+- Endpoint de análisis técnico.
+- EMA 9/21/50/200, RSI(14), MACD(12,26,9) y volumen relativo.
+- Score heurístico normalizado 0-100 y desglose visible de componentes.
+- Pruebas unitarias iniciales.
+- Plantilla .env.example y .gitignore.
+- Dashboard estático inicial en construcción.
+- Configuración de despliegue gratuito Render en preparación.
 
-## Not yet implemented or verified
+## Validación pendiente
 
-- Original frontend and its visual design.
-- Supabase persistence and row-level security policies in the reconstructed app.
-- Ollama/Qwen explanation endpoint.
-- Multi-symbol scanner.
-- Pattern recognition.
-- Strategy engine, risk engine and backtesting.
-- Paper trading ledger and portfolio simulation.
-- Hosted deployment and public interactive demo.
-- End-to-end tests against live exchange data.
+Aunque el código está publicado, todavía no se ha ejecutado el conjunto de pruebas en un entorno limpio ni se ha comprobado una llamada en vivo al proveedor de datos. El despliegue público tampoco está activo hasta completar el proceso de conexión de Render y verificar las URLs.
 
-## Acceptance gates
+- Ejecutar pytest y corregir cualquier fallo.
+- Verificar /health.
+- Verificar datos OHLCV y análisis en vivo de Binance.
+- Validar el dashboard contra la API desplegada.
+- Revisar la configuración CORS.
+- Revisar historial para confirmar que no se incluyeron secretos.
+- Reintegration of Supabase persistence and policies.
+- Reintegrar Ollama/Qwen como explicación de resultados.
+- Crear Scanner, Pattern Recognition, Strategy, Risk, Backtesting y Paper Trading.
 
-1. Backend unit tests pass.
-2. Health endpoint responds successfully.
-3. Market data endpoint returns valid OHLCV rows.
-4. Analysis endpoint returns the required indicators and a traceable score breakdown.
-5. No secrets or private credentials are present in the Git history.
-6. Deployment is documented and verified before describing the app as publicly live.
+## Criterios para declarar la primera demo lista
+
+1. Pruebas automatizadas pasan.
+2. La API devuelve datos de mercado y análisis correctos.
+3. La escala 0-100 coincide con el desglose de componentes.
+4. El dashboard consume la API sin errores CORS.
+5. Los secretos permanecen fuera del repositorio.
+6. API y dashboard están accesibles mediante URLs públicas.
+7. La latencia de arranque en plan gratuito está documentada.
