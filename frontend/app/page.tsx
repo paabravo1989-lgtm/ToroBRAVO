@@ -58,6 +58,17 @@ export default function Home(){
   setHealth("CAIDO");setMarketStatus("DEGRADADO");
   setHealthMessage(`API CAÍDA: no fue posible conectar después de varios intentos. ${lastError}`);
  }
+ async function refreshMarketHealth(){
+  try{
+   const {response,data}=await fetchJson(API+"/health/market",8000);
+   if(response.ok){
+    const status=data.status||"DEGRADADO";
+    setMarketStatus(status);
+    setProviderHealth(data.providers||{});
+    setHealthMessage(`API ${health} · Mercado ${status}. Se muestran los últimos datos y errores observados.`);
+   }
+  }catch{/* The main health retry owns API connectivity errors. */}
+ }
  async function refreshScanner(){
   setLoading(true);setScannerStatus("INICIANDO");setScannerMessage("Consultando proveedores de mercado…");
   try{
@@ -91,7 +102,7 @@ export default function Home(){
  async function load(){
   setNotice("");
   await Promise.allSettled([refreshHealth(),refreshScanner(),refreshAccount()]);
-  await refreshHealth();
+  await refreshMarketHealth();
  }
  useEffect(()=>{void load()},[horizon,market]);
  async function analyzeCrypto(){
