@@ -73,7 +73,7 @@ export default function Home(){
   setLoading(true);setScannerStatus("INICIANDO");setScannerMessage("Consultando proveedores de mercado…");setRows([]);setErrors([]);setLastDataTimestamp(null);
   try{
    const query=`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`;
-   const {response,data}=await fetchJson(query,40000);
+   const {response,data}=await fetchJson(query,75000);
    if(!response.ok){
     const detail=data.detail||{};
     setRows([]);setErrors(detail.errors||[]);
@@ -169,7 +169,7 @@ export default function Home(){
    <header><div><div className="eyebrow">CENTRO DE INVESTIGACIÓN</div><h1>Panel de oportunidades</h1><p>Estados Unidos · ETFs · México · Criptoactivos</p></div><span className="status">{`API ${health==="CAIDO"?"CAÍDA":health} · MERCADO ${marketStatus==="CAIDO"?"CAÍDO":marketStatus}` }</span></header>
    <div className="warning">Paper trading exclusivamente. No existe conexión a broker ni ejecución con dinero real. Los datos dependen de la disponibilidad de Yahoo Finance y de los proveedores públicos de cripto.</div>
    <p className="sub" role="status">{healthMessage}</p>
-   <p className="sub">{Object.values(providerHealth).map((provider:any)=>(<span key={provider.provider} style={{marginRight:12}}>{provider.provider}: {provider.status==="CAIDO"?"CAÍDO":provider.status} · último dato {provider.last_valid_data_at?new Date(provider.last_valid_data_at).toLocaleString("es-MX"):"sin dato verificado"}</span>))}</p>
+   <p className="sub">{Object.values(providerHealth).map((provider:any)=>(<span key={provider.provider} style={{marginRight:12}}>{provider.provider}: {provider.status==="CAIDO"?"CAÍDO":provider.status} · último dato {provider.last_valid_data_at?new Date(provider.last_valid_data_at).toLocaleString("es-MX"):"sin dato verificado"}{provider.last_http_status? ` · HTTP ${provider.last_http_status}`:""}{provider.last_error? ` · ${provider.last_error}`:""}</span>))}</p>
    <div className="metrics"><article><small>Mercados cubiertos</small><strong>04</strong><span>USA / ETF / MX / Crypto</span></article><article><small>Activos en universo</small><strong>22</strong><span>Lista inicial configurable</span></article><article><small>Horizontes</small><strong>03</strong><span>Swing / Mediano / Largo</span></article><article><small>Saldo simulado</small><strong>{account?Number(account.cash_ledger).toLocaleString("es-MX",{maximumFractionDigits:0}):"—"}</strong><span>{account?.account_currency||"MXN"} · ledger</span>{accountError&&<span className="down">{accountError}</span>}</article></div>
    <section className="panel">
     <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={load} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
