@@ -2,88 +2,93 @@
 
 **Análisis cuantitativo de mercados cripto con inteligencia artificial explicable.**
 
-TORO BRAVO INTELLIGENCE es un proyecto en desarrollo para analizar mercados de criptomonedas, convertir datos de mercado en métricas cuantitativas y presentar explicaciones comprensibles para apoyar decisiones informadas.
+TORO BRAVO INTELLIGENCE es una plataforma en desarrollo para analizar mercados de criptomonedas, convertir datos de mercado en métricas cuantitativas y presentar explicaciones comprensibles para apoyar decisiones informadas.
 
-> **Estado del proyecto:** reconstrucción y desarrollo inicial. Este repositorio acaba de ser inicializado; todavía no contiene una versión ejecutable ni representa un sistema listo para producción.
+> **Estado actual:** reconstrucción pública en progreso. Ya existe un backend inicial y un dashboard web estático en desarrollo. La demo alojada todavía no se ha desplegado ni validado.
 
-## Objetivo
+## Qué hace el proyecto
 
-Construir una plataforma modular que separe claramente:
+- Captura y normaliza datos OHLCV de mercados cripto.
+- Calcula EMA 9/21/50/200, RSI(14), MACD(12,26,9) y volumen relativo.
+- Genera un índice cuantitativo heurístico de 0 a 100 con desglose explicable.
+- Separa los cálculos determinísticos de las explicaciones que posteriormente podrá generar IA.
+- Mantiene el alcance inicial en análisis y paper trading; no ejecuta órdenes reales.
 
-- **Datos:** captura, normalización y validación de datos de mercado.
-- **Cuantificación:** indicadores técnicos, métricas y puntuaciones determinísticas.
-- **Inteligencia artificial:** explicación de resultados calculados por el motor cuantitativo; el modelo no debe inventar precios ni sustituir los cálculos.
-- **Riesgo y simulación:** reglas de riesgo, backtesting y paper trading.
-- **Presentación:** panel web para explorar el mercado, señales, análisis y resultados.
+## Estado de módulos
 
-## Principios del proyecto
-
-1. **Crypto-only:** el alcance inicial se concentra en mercados de criptomonedas.
-2. **Paper trading:** las operaciones serán simuladas. No se implementará ejecución de órdenes reales como parte del alcance inicial.
-3. **Explicabilidad:** cada puntuación debe poder rastrearse hasta sus datos, indicadores y reglas.
-4. **Separación de responsabilidades:** los cálculos cuantitativos son la fuente de verdad; la IA explica, resume y contextualiza.
-5. **Seguridad:** ninguna clave, token, contraseña o credencial debe publicarse en el repositorio.
-6. **Validación:** los resultados deben probarse con datos reproducibles antes de presentarse como señales confiables.
-
-## Arquitectura objetivo
-
-| Componente | Responsabilidad |
+| Módulo | Estado |
 |---|---|
-| Market Data Engine | Obtener y normalizar datos de mercado |
-| Quantitative Engine | Calcular indicadores, métricas y score |
-| Scanner | Explorar pares y temporalidades |
-| Pattern Recognition | Identificar patrones bajo reglas explícitas |
-| AI Intelligence | Explicar resultados sin reemplazar el cálculo |
-| Strategy Engine | Evaluar reglas de estrategia |
-| Risk Management | Definir límites y controles de riesgo |
-| Backtesting | Evaluar estrategias con datos históricos |
-| Paper Trading | Simular operaciones y registrar resultados |
-| Web Dashboard | Mostrar análisis, métricas y trazabilidad |
+| Market Data Engine | Primera integración pública Binance/CCXT |
+| Quantitative Engine | Indicadores y score inicial en reconstrucción |
+| Dashboard web | Primera versión estática en construcción |
+| Scanner multi-activo | Pendiente |
+| Pattern Recognition | Pendiente |
+| AI Intelligence (Qwen) | Pendiente de reintegración y pruebas |
+| Strategy Engine | Pendiente |
+| Risk Management | Pendiente |
+| Backtesting | Pendiente |
+| Paper Trading | Pendiente |
+| Supabase persistence | Pendiente de reintegración y validación |
 
-## Stack tecnológico previsto
+Consulta [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) para conocer qué está implementado y qué no se ha validado todavía.
+
+## Arquitectura prevista
 
 - **Backend:** Python + FastAPI.
-- **Frontend:** Next.js + TypeScript.
-- **Datos de mercado:** CCXT / Binance, sujeto a validación de disponibilidad y términos de uso.
-- **Persistencia:** Supabase / PostgreSQL.
-- **IA local:** Ollama con modelos Qwen, como opción de explicación en entorno local.
+- **Frontend:** HTML/CSS/JavaScript estático para la primera demo; la arquitectura futura contempla Next.js + TypeScript.
+- **Datos de mercado:** CCXT / Binance, sujeto a disponibilidad y términos del proveedor.
+- **Persistencia:** Supabase / PostgreSQL, todavía no integrado en esta reconstrucción.
+- **IA:** Ollama + Qwen como capa de explicación opcional, no como motor de cálculo.
 
-La disponibilidad de servicios externos, modelos y proveedores puede cambiar. Las integraciones se documentarán y validarán durante el desarrollo.
+Consulta [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) y [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
-## Estructura prevista
+## Ejecutar el backend localmente
 
-```text
-ToroBRAVO/
-├── backend/
-├── frontend/
-├── docs/
-├── scripts/
-├── tests/
-├── .env.example
-├── .gitignore
-└── README.md
+Requiere Python 3.11 o superior.
+
+Desde la raíz del repositorio:
+
+```bash
+python -m venv .venv
 ```
 
-La estructura se incorporará por etapas; no implica que esos módulos ya estén implementados.
+Activa el entorno virtual y ejecuta:
 
-## Estado y prioridades
+```bash
+python -m pip install -r backend/requirements.txt
+pytest -c backend/pytest.ini
+uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
+```
 
-Consulta [docs/PROJECT_STATUS.md](docs/PROJECT_STATUS.md) para distinguir antecedentes técnicos, trabajo pendiente y criterios de aceptación.
+API: http://127.0.0.1:8000  
+Documentación interactiva: http://127.0.0.1:8000/docs
 
-Consulta [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) para la arquitectura objetivo y los límites entre componentes.
+Endpoints iniciales:
 
-## Seguridad y configuración
+- GET /health
+- GET /api/v1/market/ohlcv?symbol=BTC%2FUSDT&timeframe=4h&limit=300
+- GET /api/v1/analysis?symbol=BTC%2FUSDT&timeframe=4h&limit=300
 
-- No subir archivos `.env`, credenciales ni claves privadas.
-- Usar variables de entorno y secretos de la plataforma de despliegue.
-- Mantener los endpoints y permisos de Supabase con privilegios mínimos.
-- No colocar claves de Binance con permisos de trading o retiro en una aplicación de análisis.
-- Revisar dependencias y cambios antes de publicar.
+## Puntuación cuantitativa
+
+El score es un **índice heurístico normalizado**, no una probabilidad, tasa de acierto, pronóstico ni garantía. El resultado muestra sus componentes y reglas; cualquier ajuste deberá estar acompañado de pruebas.
+
+## Publicación gratuita
+
+El repositorio es público. Se está preparando un despliegue gratuito de la API y del dashboard mediante Render. El plan gratuito de la API puede suspender el proceso por inactividad y tardar en despertar; no es una infraestructura de producción. Consulta [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+## Seguridad
+
+- Nunca publiques archivos .env, tokens, contraseñas ni claves privadas.
+- La API inicial usa endpoints públicos de mercado y no necesita claves de Binance.
+- No coloques claves de servicio de Supabase en el navegador.
+- El archivo .env.example contiene únicamente nombres y valores de ejemplo.
+- No se habilita ejecución de órdenes reales.
 
 ## Aviso
 
-Este software es una herramienta de análisis y simulación en desarrollo. No constituye asesoría financiera, no garantiza resultados y no debe usarse como única base para tomar decisiones de inversión.
+Software de análisis en desarrollo. No constituye asesoría financiera y no garantiza resultados. No tomes decisiones de inversión basándote únicamente en este sistema.
 
 ## Licencia
 
-La licencia aún no ha sido definida. Hasta que se agregue una licencia, no debe asumirse que el código puede reutilizarse, modificarse o redistribuirse libremente.
+La licencia todavía no está definida. La visibilidad pública del repositorio no concede por sí sola permisos de reutilización o redistribución.
