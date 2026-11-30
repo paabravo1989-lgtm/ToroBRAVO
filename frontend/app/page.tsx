@@ -1,5 +1,6 @@
 "use client";
 import {useEffect,useState} from "react";
+import {parseScannerFailure,ScannerErrorList} from "../lib/scanner-errors.cjs";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
 const configuredHealthWindow=Number(process.env.NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS??"90000");
 const HEALTH_STARTUP_TIMEOUT_MS=Number.isFinite(configuredHealthWindow)&&configuredHealthWindow>0?configuredHealthWindow:90000;
@@ -84,10 +85,10 @@ export default function Home(){
    const query=`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`;
    const {response,data}=await fetchJson(query,165000);
    if(!response.ok){
-    const detail=data.detail||{};
-    setRows([]);setErrors(detail.errors||[]);
-    setScannerStatus(detail.status||"PROVEEDOR_NO_DISPONIBLE");
-    setScannerMessage(detail.message||(typeof detail==="string"?detail:JSON.stringify(detail))||`Scanner respondió HTTP ${response.status}.`);
+    const failure=parseScannerFailure(response.status,data);
+    setRows([]);setErrors(failure.errors);
+    setScannerStatus(failure.status);
+    setScannerMessage(failure.message);
     return;
    }
    setRows(data.items||[]);setErrors(data.errors||[]);
@@ -189,7 +190,7 @@ export default function Home(){
     {rows.map(x=><tr key={x.symbol}><td><b>{x.symbol}</b><small>{x.name}</small></td><td><small>{x.provider}</small></td><td>{x.price.toFixed(2)} {x.currency}</td><td className={(x.change_pct||0)>=0?"up":"down"}>{x.change_pct==null?"—":x.change_pct.toFixed(2)+"%"}</td><td><b>{x.score.toFixed(1)}</b></td><td>{x.coverage.toFixed(0)}%</td><td>{x.classification}</td><td><span className={x.decision==="REVISAR"?"review":"blocked"}>{x.decision}</span></td></tr>)}
     {!rows.length&&<tr><td colSpan={8}>{loading?"Consultando proveedores…":scannerStatus==="SIN_OPORTUNIDADES"?"Los datos están disponibles, pero ningún activo supera los criterios de revisión.":scannerMessage}</td></tr>}
     </tbody></table></div>
-    {errors.length>0&&<div className="scanner-errors"><b>Errores por activo ({errors.length})</b>{errors.map((x,i)=><p key={x.symbol||i}><b>{x.symbol||"—"}</b> · {x.provider||"Proveedor no identificado"} · {x.error_type||"Error"}{x.http_status? ` · HTTP ${x.http_status}`:""}{x.latency_ms!=null? ` · ${x.latency_ms} ms`:""}<br/><span>{x.error||x.detail||"Sin detalle del proveedor."}</span></p>)}</div>}
+    {errors.length>0&&<ScannerErrorList errors={errors}/>}
    </section>
 
    <section className="panel crypto-signal-panel">
