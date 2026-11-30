@@ -13,7 +13,6 @@ import logging
 import threading
 from typing import Any
 
-from .market_observability import sanitize_log_text
 
 logger = logging.getLogger("toro_bravo.market")
 WINDOW_SECONDS = 3600.0
@@ -87,7 +86,7 @@ class ProviderTraffic:
         monotonic_now = __import__("time").monotonic()
         request_bytes = max(0, int(request_bytes_sent or 0))
         response_bytes = max(0, int(response_bytes_received or 0))
-        safe_symbol = sanitize_log_text(symbol) or "Unknown"
+        safe_symbol = str(symbol or "Unknown")[:64]
         with self._lock:
             events = self._events.setdefault(provider_name, deque())
             totals = self._totals.setdefault(provider_name, {
