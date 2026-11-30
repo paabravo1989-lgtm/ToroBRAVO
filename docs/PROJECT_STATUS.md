@@ -32,7 +32,7 @@ Estos antecedentes conservan las decisiones y pruebas informadas durante el trab
 
 Aunque el código está publicado, todavía no se ha ejecutado el conjunto de pruebas en un entorno limpio ni se ha comprobado una llamada en vivo al proveedor de datos. El despliegue público tampoco está activo hasta completar el proceso de conexión de Render y verificar las URLs.
 
-- Ejecutar pytest y corregir cualquier fallo.
+- Re-run pytest after subsequent backend changes.
 - Verificar /health.
 - Verificar datos OHLCV y análisis en vivo de Binance.
 - Validar el dashboard contra la API desplegada.
