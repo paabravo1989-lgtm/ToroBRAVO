@@ -214,8 +214,8 @@ def _extract_http_status(exc: Exception) -> int | None:
 
 
 def _cache_provider(snapshot: MarketSnapshot) -> str:
-    value = (snapshot.provider or "").lower()
-    for name in ("binance", "okx", "bybit", "yahoo"):
+    value = (snapshot.exchange or snapshot.provider or "").lower()
+    for name in ("okx", "bybit", "binance", "yahoo"):
         if name in value:
             return "Yahoo Finance" if name == "yahoo" else name.capitalize()
     return _provider_for_symbol(snapshot.symbol)
