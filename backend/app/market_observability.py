@@ -13,8 +13,6 @@ import threading
 from datetime import datetime, timezone
 from typing import Any
 
-from .market_usage import provider_traffic
-
 logger = logging.getLogger("toro_bravo.market")
 logger.setLevel(logging.INFO)
 if not logger.handlers:
@@ -298,4 +296,6 @@ def record_provider_event(**kwargs: Any) -> None:
 
 
 def market_health() -> dict[str, Any]:
+    from .market_usage import provider_traffic
+
     return registry.snapshot()
