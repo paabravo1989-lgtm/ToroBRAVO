@@ -85,12 +85,13 @@ class ProviderRegistry:
             item["last_latency_ms"] = round(max(0.0, latency_ms), 2)
             if success:
                 item["success_count"] += 1
-                item["last_success_at"] = as_iso(now)
                 if as_of is not None:
                     if as_of.tzinfo is None:
                         as_of = as_of.replace(tzinfo=timezone.utc)
                     item["last_valid_data_at"] = as_iso(as_of)
+                # Cache availability is not proof that the upstream provider recovered.
                 if not cache_hit:
+                    item["last_success_at"] = as_iso(now)
                     item["last_error"] = None
                     item["last_http_status"] = None
             else:
