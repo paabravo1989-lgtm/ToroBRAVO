@@ -85,19 +85,53 @@ Parámetros actuales:
 - Intentos de snapshot: 2 en total (1 reintento).
 - Backoff exponencial base: 0.35 s; con jitter máximo 1.2, el único backoff alcanza **0.42 s**.
 
-Concurrencia y timeout exterior acotan el tiempo que espera la petición HTTP:
+### Qué cubre realmente el timeout de 15 s por activo
+
+En `main.py`, el timeout se aplica una sola vez alrededor de `asyncio.to_thread(fetch_limited)`, y `fetch_limited()` llama a `fetch_snapshot(symbol)`. Por tanto, **los 15 s cubren el presupuesto de espera completo de un activo**, no cada intento por separado. Dentro de ese presupuesto se ejecuta:
+- `MARKET_FETCH_RETRY_ATTEMPTS=2`: hasta dos intentos totales (intento inicial + un reintento).
+- Backoff entre intentos: base 0.35 s con jitter de 0.8 a 1.2; el máximo configurado es 0.42 s.
+- La llamada completa de snapshot, incluida la lectura del proveedor y el scoring posterior a su retorno.
+
+Así que el cálculo de la respuesta HTTP **no es** `2 × 15 s + 0.42 s` por activo. El reintento y el backoff están dentro del mismo `asyncio.wait_for(..., timeout=15 s)`; si la operación supera el deadline, el scanner registra timeout para ese activo y deja de esperarlo.
+
+### Límite importante: timeout de espera vs cancelación del trabajo
+
+`asyncio.to_thread()` mueve la función bloqueante a un hilo. Cuando vence `asyncio.wait_for`, se cancela la espera async, pero Python **no mata el hilo que ya está ejecutando la consulta**. Ese hilo puede seguir hasta que terminen las llamadas bloqueantes y conserva el semáforo global mientras ejecuta `fetch_snapshot()`. Los hilos que aún esperan un cupo tienen un `acquire(timeout=15 s)`; el worker comprueba el cupo antes de consultar, pero no hay cancelación forzosa de una consulta que ya comenzó.
+
+Esto significa:
+- **Presupuesto de respuesta del endpoint:** cada activo consume como máximo unos 15 s de espera async.
+- **Duración real del trabajo externo:** puede exceder 15 s y continuar después de que el scanner haya respondido. No existe un límite global de vida del hilo en este diseño.
+- En Yahoo, `Ticker.history()` recibe timeout de 12 s, pero `Ticker.get_info()` no recibe un timeout explícito en este código.
+- En CCXT, cada cliente tiene timeout de 15 s por request HTTP, y el fallback procesa temporalidades y proveedores secuencialmente; el trabajo en el hilo puede superar el timeout exterior antes de terminar.
+
+Por eso los 60 s siguientes son un **límite nominal del tiempo que espera la petición HTTP del scanner**, no una garantía de que todos los hilos/proveedores hayan dejado de trabajar a los 60 s. Si las consultas bloqueantes permanecen activas entre solicitudes, pueden ocupar el semáforo y provocar timeouts tempranos en escaneos posteriores.
+
+### Peor caso nominal de respuesta de /scan
+
+Parámetros:
+- 22 activos seleccionados.
+- Concurrencia async por petición: 6 activos.
+- Timeout exterior de espera por activo: 15 s, incluyendo ambos intentos y su backoff.
+- 2 intentos totales; backoff máximo 0.42 s, ya contenido en los 15 s.
 
 `waves = ceil(22 / 6) = 4`  
-`scanner_max_wait = 4 × 15 s = 60 s`
+`scanner_response_budget = 4 × 15 s = 60 s`
 
-Los dos intentos y hasta 0.42 s de backoff ocurren dentro de la función de snapshot, que está cubierta por `asyncio.wait_for(..., timeout=15 s)`; por tanto **no se agregan por encima** de los 15 s de cada activo para la respuesta HTTP. Un hilo bloqueante puede continuar tras expirar la espera async, pero conserva el semáforo global y no aumenta el tiempo de respuesta del endpoint por encima de las cuatro oleadas de espera.
+El máximo nominal es **60 s más un pequeño overhead de scheduling, serialización y respuesta HTTP**. No se deben sumar otra vez los dos intentos ni los 0.42 s de backoff. La duración de los hilos huérfanos/activos puede ser mayor y no está acotada por este cálculo.
 
-**Comparación de timeouts:**
-- Timeout anterior del frontend: 75 s. Superaba 60 s del scanner ya despierto, pero no cubría cold start de hasta 90 s.
-- Nuevo timeout de la petición frontend a `/scan`: **165 s**.
-- Presupuesto combinado: `90 s cold start + 60 s scanner + 15 s margen = 165 s`.
+### ¿Los 165 s del frontend siguen cubriendo la espera?
 
-Esto evita abortar el scanner del navegador mientras Render aún despierta y luego procesa las cuatro oleadas. La latencia real normalmente será menor; el cálculo es un límite conservador basado en los timeouts configurados, no una promesa de proveedor.
+Sí, para la respuesta HTTP nominal:
+- Ventana de inicio de Render en frontend: 90 s.
+- Scanner ya despierto: hasta 60 s nominales.
+- Margen: 15 s.
+- Timeout de navegador configurado para `/scan`: 165 s.
+
+`90 s + 60 s + 15 s = 165 s`.
+
+Así, **165 s cubre el presupuesto de espera cold start + scanner + margen**, siempre que la petición permanezca pendiente durante el despertar y llegue al backend. No detiene hilos backend después de un timeout ni garantiza que Render/proxy mantenga una conexión durante toda esa ventana; eso debe comprobarse con la evidencia de producción. Si el proxy devuelve un error de conexión inmediato antes de que el servicio esté listo, la UI muestra el fallo de esa petición y no realiza un reintento automático del scanner en esta versión.
+
+La latencia real normalmente será menor. Este cálculo describe el presupuesto de respuesta del código, no una promesa de disponibilidad del proveedor.
 
 
 ## Ajustes pre-fusión de PR #7
