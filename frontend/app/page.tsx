@@ -2,10 +2,13 @@
 import {useEffect,useState} from "react";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
 type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;blockers:string[];factors:Record<string,number>};
+type CryptoSignal={symbol:string;market_pair:string;signal:"LONG"|"SHORT"|"WAIT";signal_quality:number;conditions_passed:number;conditions_total:number;entry_price?:number;stop_loss?:number;take_profit_1?:number;take_profit_2?:number;position_units?:number;notional_value?:number;estimated_risk?:number;risk_budget?:number;provider:string;currency:string;market_timestamp:string;daily_bias:string;four_hour_bias:string;entry_checks:Record<string,boolean>;reasons:string[];blockers:string[];note:string;exit_plan:string[]};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
  const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("checking"),[paperEnabled,setPaperEnabled]=useState(false);
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
+ const [cryptoSymbol,setCryptoSymbol]=useState("BTC-USD"),[cryptoCapital,setCryptoCapital]=useState("10000"),[cryptoRisk,setCryptoRisk]=useState("1");
+ const [cryptoLoading,setCryptoLoading]=useState(false),[cryptoResult,setCryptoResult]=useState<CryptoSignal|null>(null),[cryptoError,setCryptoError]=useState("");
  async function load(){
   setLoading(true);setNotice("");
   try{
@@ -18,6 +21,19 @@ export default function Home(){
   finally{setLoading(false)}
  }
  useEffect(()=>{load()},[horizon,market]);
+ async function analyzeCrypto(){
+  setCryptoLoading(true);setCryptoError("");setCryptoResult(null);
+  const capital=Number(cryptoCapital),risk=Number(cryptoRisk);
+  if(!Number.isFinite(capital)||capital<=0){setCryptoError("Ingresa un capital de referencia positivo en USDT.");setCryptoLoading(false);return;}
+  if(!Number.isFinite(risk)||risk<0.1||risk>2){setCryptoError("El riesgo debe estar entre 0.1% y 2.0%.");setCryptoLoading(false);return;}
+  try{
+   const query=new URLSearchParams({capital:String(capital),risk_pct:String(risk)});
+   const response=await fetch(`${API}/crypto/signal/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`);
+   const data=await response.json();if(!response.ok)throw new Error(data.detail||"No fue posible calcular la señal");
+   setCryptoResult(data);
+  }catch(e:any){setCryptoError(e.message||"No fue posible obtener la señal");}
+  finally{setCryptoLoading(false);}
+ }
  async function order(){
   if(!paperEnabled){setNotice("Paper trading está deshabilitado en la demo pública. Ejecuta localmente o espera la integración de cuentas seguras.");return;}
   setNotice("Validando precio y riesgo...");
@@ -46,6 +62,37 @@ export default function Home(){
     {!rows.length&&<tr><td colSpan={7}>{loading?"Consultando proveedor…":"Sin resultados. Verifica conexión y disponibilidad del proveedor."}</td></tr>}
     </tbody></table></div>
     {errors.length>0&&<details><summary>{errors.length} símbolos sin datos</summary>{errors.map(x=><p key={x.symbol}>{x.symbol}: {x.error}</p>)}</details>}
+   </section>
+
+   <section className="panel crypto-signal-panel">
+    <div className="paneltop"><div><div className="eyebrow">CRYPTO SIGNAL ENGINE</div><h2>Crypto Signal Lab</h2><p>Contexto diario + 4H · entrada 1H · LONG / SHORT / WAIT</p></div><button onClick={analyzeCrypto} disabled={cryptoLoading}>{cryptoLoading?"Analizando…":"Analizar señal"}</button></div>
+    <div className="crypto-controls">
+     <label>Criptoactivo<select value={cryptoSymbol} onChange={e=>setCryptoSymbol(e.target.value)}><option value="BTC-USD">Bitcoin · BTC</option><option value="ETH-USD">Ethereum · ETH</option><option value="SOL-USD">Solana · SOL</option><option value="XRP-USD">XRP</option></select></label>
+     <label>Capital de referencia (USDT)<input type="number" min="1" step="any" value={cryptoCapital} onChange={e=>setCryptoCapital(e.target.value)}/></label>
+     <label>Riesgo presupuestado (%)<input type="number" min="0.1" max="2" step="0.1" value={cryptoRisk} onChange={e=>setCryptoRisk(e.target.value)}/></label>
+    </div>
+    {cryptoError&&<div className="notice">{cryptoError}</div>}
+    {cryptoResult&&<div className="crypto-result">
+     <div className="signal-summary">
+      <div className={`signal-badge ${cryptoResult.signal.toLowerCase()}`}><small>SEÑAL</small><strong>{cryptoResult.signal}</strong></div>
+      <div className="signal-quality"><span>Confluencia de reglas</span><strong>{cryptoResult.signal_quality.toFixed(0)} / 100</strong><small>{cryptoResult.conditions_passed} de {cryptoResult.conditions_total} condiciones cumplidas · no es probabilidad</small></div>
+      <div className="signal-regime"><span>Régimen diario</span><b>{cryptoResult.daily_bias}</b><span>Régimen 4H</span><b>{cryptoResult.four_hour_bias}</b></div>
+     </div>
+     {cryptoResult.signal!=="WAIT"&&<div className="signal-levels">
+      <div><small>ENTRADA REFERENCIA</small><strong>{cryptoResult.entry_price?.toLocaleString("en-US",{maximumFractionDigits:6})}</strong></div>
+      <div><small>STOP LOSS</small><strong className="down">{cryptoResult.stop_loss?.toLocaleString("en-US",{maximumFractionDigits:6})}</strong></div>
+      <div><small>OBJETIVO TP1 · 1R</small><strong className="up">{cryptoResult.take_profit_1?.toLocaleString("en-US",{maximumFractionDigits:6})}</strong></div>
+      <div><small>OBJETIVO TP2 · 2R</small><strong className="up">{cryptoResult.take_profit_2?.toLocaleString("en-US",{maximumFractionDigits:6})}</strong></div>
+      <div><small>UNIDADES TEÓRICAS</small><strong>{cryptoResult.position_units?.toLocaleString("en-US",{maximumFractionDigits:6})}</strong></div>
+     </div>}
+     <div className="signal-checks">
+      <div><h3>Validación de entrada</h3>{Object.entries(cryptoResult.entry_checks).map(([name,passed])=><div className="signal-check" key={name}><span className={passed?"check-pass":"check-fail"}>{passed?"✓":"×"}</span><span>{name}</span></div>)}</div>
+      <div><h3>Gestión de salida</h3>{cryptoResult.exit_plan.map((line,i)=><div className="signal-check" key={i}><span className="check-step">{i+1}</span><span>{line}</span></div>)}</div>
+     </div>
+     <p className="signal-note">{cryptoResult.note}</p>
+     <div className="signal-meta">{cryptoResult.market_pair} · {cryptoResult.currency} · {cryptoResult.provider} · Vela 1H: {new Date(cryptoResult.market_timestamp).toLocaleString()}</div>
+    </div>}
+    {!cryptoResult&&!cryptoError&&<p className="sub">Selecciona un activo y ejecuta el análisis. La señal no abre operaciones.</p>}
    </section>
    <div className="twocol">
     <section className="panel"><h2>Paper Trading</h2><p>Orden simulada al último precio validado por el backend.</p>
