@@ -14,7 +14,6 @@ services:
   - type: web
     name: toro-bravo-dashboard
     runtime: static
-    plan: free
     rootDir: frontend
     buildCommand: python build_config.py
     staticPublishPath: ./dist
