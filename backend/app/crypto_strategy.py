@@ -20,6 +20,7 @@ class FrameMetrics:
     ema50: float
     ema200: float
     ema50_slope_up: bool
+    ema50_slope_down: bool
     ema20_slope_up: bool
     ema20_slope_down: bool
     rsi14: float
@@ -105,6 +106,7 @@ def _indicators(candles: list[list[Any]], label: str, needs_trigger: bool) -> Fr
     return FrameMetrics(
         close=values[0], ema20=ema20_value, ema50=values[1], ema200=values[2],
         ema50_slope_up=float(ema50.iloc[last]) > float(ema50.iloc[lookback]),
+        ema50_slope_down=float(ema50.iloc[last]) < float(ema50.iloc[lookback]),
         ema20_slope_up=float(ema20.iloc[last]) > float(ema20.iloc[lookback]) if needs_trigger else False,
         ema20_slope_down=float(ema20.iloc[last]) < float(ema20.iloc[lookback]) if needs_trigger else False,
         rsi14=values[3], macd_hist=values[4], macd_hist_previous=values[5],
@@ -118,7 +120,7 @@ def _indicators(candles: list[list[Any]], label: str, needs_trigger: bool) -> Fr
 def _bias(frame: FrameMetrics) -> str:
     if frame.close > frame.ema50 > frame.ema200 and frame.ema50_slope_up:
         return "BULLISH"
-    if frame.close < frame.ema50 < frame.ema200 and not frame.ema50_slope_up:
+    if frame.close < frame.ema50 < frame.ema200 and frame.ema50_slope_down:
         return "BEARISH"
     return "NEUTRAL"
 
