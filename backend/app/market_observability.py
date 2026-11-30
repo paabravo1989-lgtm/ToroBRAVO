@@ -240,10 +240,10 @@ class ProviderRegistry:
         usage = provider_traffic()
         totals = usage["totals_last_hour"]
         request_warning_threshold = max(
-            1, int(os.getenv("MARKET_OUTBOUND_REQUESTS_PER_HOUR_WARNING", "250"))
+            0, int(os.getenv("MARKET_OUTBOUND_REQUESTS_PER_HOUR_WARNING", "250"))
         )
         response_bytes_warning_threshold = max(
-            1, int(os.getenv("MARKET_RESPONSE_BYTES_PER_HOUR_WARNING", str(25 * 1024 * 1024)))
+            0, int(os.getenv("MARKET_RESPONSE_BYTES_PER_HOUR_WARNING", str(5 * 1024 * 1024)))
         )
         request_warning = totals["request_count_last_hour"] > request_warning_threshold
         response_warning = (
