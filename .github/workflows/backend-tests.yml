@@ -2,7 +2,7 @@ name: Backend tests
 
 on:
   push:
-    branches: [main, restore/toro-bravo-1.0.0, feature/crypto-entry-exit-engine, feature/crypto-backtesting-engine, feature/crypto-walkforward-monte-carlo]
+    branches: [main, restore/toro-bravo-1.0.0, feature/crypto-entry-exit-engine, feature/crypto-backtesting-engine, feature/crypto-walkforward-monte-carlo, feature/binance-primary-public-market]
   pull_request:
     branches: [main]
 
