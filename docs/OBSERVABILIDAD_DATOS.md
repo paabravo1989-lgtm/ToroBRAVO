@@ -64,3 +64,37 @@ Fuentes oficiales consultadas:
 ### Recomendación y alcance
 
 Recomiendo **Render Postgres** antes de habilitar escritura pública, especialmente porque el producto apunta a portafolios individuales. En este bloque no se cambia la base de datos, no se crea un disco, no se toca el Blueprint de persistencia y se mantiene `PAPER_TRADING_ENABLED=false` en Render. La migración requiere aprobación separada y pruebas de migración/rollback, aislamiento y consistencia del ledger.
+
+
+## Ventanas de espera: cold start y scanner
+
+### Cold start de Render Free
+
+El frontend mantiene el estado `INICIANDO` durante una ventana total configurable:
+- Variable: `NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS`.
+- Default: **90,000 ms (90 s)**.
+- La ventana es tiempo de pared desde el inicio de `refreshHealth()`; cada request de health usa como máximo 12 s o el tiempo restante, y se reintenta cada 3 s.
+- Solo cambia a `CAIDO` cuando vence la ventana completa. Si la API responde antes, pasa a su estado real inmediatamente.
+
+### Cálculo de latencia máxima de /scan
+
+Parámetros actuales:
+- Universo máximo: 22 activos.
+- Concurrencia por scanner: 6 activos.
+- Timeout exterior por activo: 15 s.
+- Intentos de snapshot: 2 en total (1 reintento).
+- Backoff exponencial base: 0.35 s; con jitter máximo 1.2, el único backoff alcanza **0.42 s**.
+
+Concurrencia y timeout exterior acotan el tiempo que espera la petición HTTP:
+
+`waves = ceil(22 / 6) = 4`  
+`scanner_max_wait = 4 × 15 s = 60 s`
+
+Los dos intentos y hasta 0.42 s de backoff ocurren dentro de la función de snapshot, que está cubierta por `asyncio.wait_for(..., timeout=15 s)`; por tanto **no se agregan por encima** de los 15 s de cada activo para la respuesta HTTP. Un hilo bloqueante puede continuar tras expirar la espera async, pero conserva el semáforo global y no aumenta el tiempo de respuesta del endpoint por encima de las cuatro oleadas de espera.
+
+**Comparación de timeouts:**
+- Timeout anterior del frontend: 75 s. Superaba 60 s del scanner ya despierto, pero no cubría cold start de hasta 90 s.
+- Nuevo timeout de la petición frontend a `/scan`: **165 s**.
+- Presupuesto combinado: `90 s cold start + 60 s scanner + 15 s margen = 165 s`.
+
+Esto evita abortar el scanner del navegador mientras Render aún despierta y luego procesa las cuatro oleadas. La latencia real normalmente será menor; el cálculo es un límite conservador basado en los timeouts configurados, no una promesa de proveedor.
