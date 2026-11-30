@@ -10,7 +10,8 @@ from .universe import UNIVERSE
 from .market_data import fetch_snapshot
 from .scoring import score_snapshot
 from .store import init_db, create_order, account, set_starting_cash
-from .crypto_market import fetch_crypto_frames
+from .crypto_market import fetch_crypto_frames, fetch_crypto_history
+from .crypto_backtesting import BacktestConfig, run_crypto_backtest
 from .crypto_strategy import analyze_crypto_frames
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
@@ -128,6 +129,37 @@ def crypto_signals(
         "execution_mode": "ANALYTICAL_ONLY",
         "notice": "LONG/SHORT are research signals, not financial advice or automatic orders.",
     }
+
+
+@app.get("/crypto/backtest/{symbol}")
+def crypto_backtest(
+    symbol: str,
+    days: int = Query(default=365, ge=180, le=1095),
+    capital: float = Query(default=10_000.0, gt=0, le=1_000_000_000),
+    risk_pct: float = Query(default=1.0, ge=0.1, le=2.0),
+    fee_pct: float = Query(default=0.10, ge=0, le=1),
+    slippage_bps: float = Query(default=5.0, ge=0, le=100),
+):
+    """Run an on-demand historical simulation. This endpoint never places orders."""
+    try:
+        frames, provider, pair, coverage = fetch_crypto_history(symbol, days=days)
+        config = BacktestConfig(
+            starting_capital=capital,
+            risk_pct=risk_pct,
+            fee_pct=fee_pct,
+            slippage_bps=slippage_bps,
+        )
+        result = run_crypto_backtest(symbol, frames, provider, pair, config)
+        result["requested_days"] = days
+        result["data_coverage_pct"] = coverage
+        return result
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Crypto backtest unavailable: {type(e).__name__}")
+
 
 @app.get("/paper/account")
 def paper_account(): return account()
