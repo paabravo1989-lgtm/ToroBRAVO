@@ -8,7 +8,7 @@ Los cambios se registran por bloque funcional. Las fechas siguen el calendario U
 - Registro JSON estructurado de eventos por símbolo y proveedor, con latencia, error, código HTTP y timestamp del dato.
 - Endpoints separados `/health/api` y `/health/market`, más resumen `/health`.
 - Estados de mercado `OK`, `DEGRADADO` y `CAIDO`, con último timestamp válido por proveedor.
-- Cache TTL de snapshots en memoria, reintentos con backoff exponencial y jitter, timeout por activo y límite global de concurrencia del scanner.
+- Cache TTL de snapshots en memoria, reintentos con backoff exponencial y jitter, timeout por activo (15 s) y límite global de concurrencia del scanner (6 activos simultáneos).
 - Estados explícitos del scanner: `COMPLETO`, `PARCIAL`, `SIN_OPORTUNIDADES`; HTTP 503 cuando todos los activos fallan.
 - Errores individuales visibles en el dashboard y timestamp del último dato.
 - Reintentos de health al despertar el servicio de Render; el estado inicial es `INICIANDO`, no CHECKING.
