@@ -24,3 +24,19 @@ Los cambios se registran por bloque funcional. Las fechas siguen el calendario U
 - No se cambió SQLite, no se creó Persistent Disk ni base Postgres.
 - No se habilitó paper trading público.
 - No se afirma que Render reciba 451/403 desde Binance: requiere comprobar logs desde el Web Service y su región.
+
+
+## Ajustes pre-fusión PR #7
+
+### Corregido
+- La ventana de cold start del frontend ahora es configurable por `NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS` y por defecto dura 90 s. Se mantiene `INICIANDO` hasta agotar esa ventana.
+- El timeout del scanner en frontend sube a 165 s para cubrir 90 s de cold start + 60 s de escaneo máximo + 15 s de margen.
+- El 503 `PROVIDER_UNAVAILABLE` se parsea explícitamente y los errores por activo se renderizan mediante un componente compartido.
+- La telemetría redacta credenciales de URL, query tokens, claves, Bearer y encabezados Authorization/Cookie antes de registrar o emitir eventos.
+
+### Pruebas añadidas
+- Test de frontend con `node:test` y `react-dom/server` (sin dependencias nuevas): simula el cuerpo HTTP 503 y verifica el HTML del componente real para símbolo, proveedor, tipo, código HTTP y latencia.
+- Test backend de redacción: verifica que los secretos simulados no aparecen en el evento JSON ni en el estado del proveedor.
+
+### CI
+- El workflow frontend ejecuta `npm run test:unit` además de typecheck y build.
