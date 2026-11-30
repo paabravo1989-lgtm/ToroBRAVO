@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: toro-bravo-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /health
+    envVars:
+      - key: CORS_ORIGINS
+        value: "*"
+
+  - type: web
+    name: toro-bravo-dashboard
+    runtime: static
+    plan: free
+    rootDir: frontend
+    buildCommand: python build_config.py
+    staticPublishPath: ./dist
+    envVars:
+      - key: API_BASE_URL
+        fromService:
+          type: web
+          name: toro-bravo-api
+          envVarKey: RENDER_EXTERNAL_URL
