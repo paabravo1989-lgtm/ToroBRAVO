@@ -175,3 +175,32 @@ def test_http_status_parser_handles_ccxt_url_style_errors():
     assert main._http_status_from_error(
         "binance GET https://api.binance.com/api/v3/time 451 unavailable"
     ) == 451
+
+
+def test_retry_retries_once_then_recovers(monkeypatch):
+    calls = {"count": 0}
+
+    def intermittent(symbol: str):
+        calls["count"] += 1
+        if calls["count"] == 1:
+            raise RuntimeError("temporary Yahoo outage HTTP 503")
+        return snapshot_for(symbol)
+
+    monkeypatch.setattr(market_data, "_fetch_snapshot_uncached", intermittent)
+    monkeypatch.setattr(market_data, "_FETCH_RETRY_ATTEMPTS", 2)
+    monkeypatch.setattr(market_data, "_FETCH_RETRY_BASE_SECONDS", 0.0)
+
+    result = market_data.fetch_snapshot("AAPL")
+
+    assert result.symbol == "AAPL"
+    assert calls["count"] == 2
+    assert market_health()["providers"]["Yahoo Finance"]["status"] == "OK"
+
+
+def test_cache_labels_crypto_fallback_by_actual_exchange():
+    snapshot = snapshot_for("BTC-USD").model_copy(update={
+        "exchange": "OKX Spot",
+        "provider": "OKX Spot fallback (Binance unavailable)",
+    })
+
+    assert market_data._cache_provider(snapshot) == "OKX"
