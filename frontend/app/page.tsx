@@ -4,12 +4,12 @@ const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
 type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;blockers:string[];factors:Record<string,number>};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
- const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("checking");
+ const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("checking"),[paperEnabled,setPaperEnabled]=useState(false);
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
  async function load(){
   setLoading(true);setNotice("");
   try{
-   const h=await fetch(API+"/health");setHealth(h.ok?"API conectada":"API no disponible");
+   const h=await fetch(API+"/health");const healthData=await h.json();setHealth(h.ok?"API conectada":"API no disponible");setPaperEnabled(Boolean(healthData.paper_trading_enabled));
    const q=await fetch(`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`);
    const data=await q.json();if(!q.ok)throw new Error(data.detail||"Error consultando scanner");
    setRows(data.items||[]);setErrors(data.errors||[]);
@@ -19,6 +19,7 @@ export default function Home(){
  }
  useEffect(()=>{load()},[horizon,market]);
  async function order(){
+  if(!paperEnabled){setNotice("Paper trading está deshabilitado en la demo pública. Ejecuta localmente o espera la integración de cuentas seguras.");return;}
   setNotice("Validando precio y riesgo...");
   try{
    const r=await fetch(API+"/paper/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol,side,quantity:Number(qty),reference_price:1,currency:"USD",note:"Orden paper desde dashboard"})});
@@ -50,7 +51,8 @@ export default function Home(){
     <section className="panel"><h2>Paper Trading</h2><p>Orden simulada al último precio validado por el backend.</p>
      <label>Símbolo<input value={symbol} onChange={e=>setSymbol(e.target.value.toUpperCase())}/></label>
      <div className="filters"><label>Operación<select value={side} onChange={e=>setSide(e.target.value)}><option>BUY</option><option>SELL</option></select></label><label>Cantidad<input type="number" min="0.000001" step="any" value={qty} onChange={e=>setQty(e.target.value)}/></label></div>
-     <button onClick={order}>Enviar orden simulada</button>
+     <button onClick={order} disabled={!paperEnabled}>Enviar orden simulada</button>
+     {!paperEnabled&&<p className="sub">Escritura deshabilitada en la demo pública hasta conectar autenticación y portafolios individuales.</p>}
     </section>
     <section className="panel"><h2>Posiciones simuladas</h2>{account?.positions?.length?account.positions.map((p:any)=><div className="position" key={p.symbol}><b>{p.symbol}</b><span>{p.quantity} unidades</span><span>Costo medio {p.average_cost.toFixed(2)} {p.currency}</span></div>):<p>Sin posiciones abiertas.</p>}
      <p className="sub">Órdenes registradas: {account?.orders?.length??0}</p>
