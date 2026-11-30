@@ -3,6 +3,13 @@ import {useEffect,useState} from "react";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
 type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;blockers:string[];factors:Record<string,number>};
 type CryptoBacktest={symbol:string;provider:string;period:{start:string;end:string;calendar_days:number;candles_1h:number};metrics:{trades:number;winning_trades:number;losing_trades:number;win_rate_pct:number;net_pnl:number;net_return_pct:number;annualized_return_pct:number|null;profit_factor:number|null;expectancy_per_trade:number;average_r_multiple:number;max_drawdown_realized_pct:number;ending_equity:number;buy_and_hold_return_pct:number};trades:Array<{side:string;entry_time:number;exit_time:number;entry_price:number;exit_price:number;quantity:number;net_pnl:number;r_multiple:number;exit_reason:string}>;data_coverage_pct:Record<string,number>;assumptions:Record<string,any>;notice:string};
+type CryptoValidation={
+ symbol:string;provider:string;execution_mode:string;
+ initial_reference_window:{start:string;end:string;metrics:{trades:number;net_return_pct:number;profit_factor:number|null;max_drawdown_realized_pct:number}};
+ out_of_sample:{fold_count:number;tested_days:number;unallocated_tail_days:number;metrics:{trades:number;winning_trades:number;losing_trades:number;win_rate_pct:number;net_pnl:number;net_return_pct:number;profit_factor:number|null;expectancy_per_trade:number;average_trade_return_pct:number;max_drawdown_realized_pct:number;ending_equity:number};folds:Array<{fold:number;test_start:string;test_end:string;test_days:number;metrics:{trades:number;win_rate_pct:number;net_return_pct:number;profit_factor:number|null;max_drawdown_realized_pct:number}} >};
+ monte_carlo:{status:string;sample_size:number;minimum_sample_size:number;simulations:number;ending_equity_percentiles?:{p05:number;p25:number;p50:number;p75:number;p95:number};max_drawdown_percentiles?:{p50:number;p75:number;p95:number};probability_of_negative_return_pct?:number;probability_max_drawdown_over_10_pct?:number;probability_max_drawdown_over_20_pct?:number;notice?:string};
+ data_coverage_pct:Record<string,number>;data_coverage_scope:string;notice:string
+};
 type CryptoSignal={symbol:string;market_pair:string;signal:"LONG"|"SHORT"|"WAIT";signal_quality:number;conditions_passed:number;conditions_total:number;entry_price?:number;stop_loss?:number;take_profit_1?:number;take_profit_2?:number;position_units?:number;notional_value?:number;estimated_risk?:number;risk_budget?:number;provider:string;currency:string;market_timestamp:string;daily_bias:string;four_hour_bias:string;entry_checks:Record<string,boolean>;reasons:string[];blockers:string[];note:string;exit_plan:string[]};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
@@ -12,6 +19,9 @@ export default function Home(){
  const [cryptoLoading,setCryptoLoading]=useState(false),[cryptoResult,setCryptoResult]=useState<CryptoSignal|null>(null),[cryptoError,setCryptoError]=useState("");
  const [backtestDays,setBacktestDays]=useState("365"),[backtestCapital,setBacktestCapital]=useState("10000"),[backtestRisk,setBacktestRisk]=useState("1"),[backtestFee,setBacktestFee]=useState("0.1"),[backtestSlippage,setBacktestSlippage]=useState("5");
  const [backtestLoading,setBacktestLoading]=useState(false),[backtestResult,setBacktestResult]=useState<CryptoBacktest|null>(null),[backtestError,setBacktestError]=useState("");
+ const [validationDays,setValidationDays]=useState("1095"),[validationInitialDays,setValidationInitialDays]=useState("365"),[validationTestDays,setValidationTestDays]=useState("90");
+ const [validationLoading,setValidationLoading]=useState(false),[validationResult,setValidationResult]=useState<CryptoValidation|null>(null),[validationError,setValidationError]=useState("");
+
  async function load(){
   setLoading(true);setNotice("");
   try{
@@ -51,6 +61,23 @@ export default function Home(){
    setBacktestResult(data);
   }catch(e:any){setBacktestError(e.message||"Error ejecutando el backtest");}
   finally{setBacktestLoading(false);}
+ }
+ async function runValidation(){
+  setValidationLoading(true);setValidationError("");setValidationResult(null);
+  const capital=Number(backtestCapital),risk=Number(backtestRisk),fee=Number(backtestFee),slippage=Number(backtestSlippage);
+  const initialDays=Number(validationInitialDays),testDays=Number(validationTestDays),totalDays=Number(validationDays);
+  if(!Number.isFinite(capital)||capital<=0){setValidationError("El capital debe ser positivo.");setValidationLoading(false);return;}
+  if(!Number.isFinite(risk)||risk<0.1||risk>2){setValidationError("El riesgo debe estar entre 0.1% y 2.0%.");setValidationLoading(false);return;}
+  if(!Number.isFinite(fee)||fee<0||fee>1){setValidationError("La comisión por lado debe estar entre 0% y 1%.");setValidationLoading(false);return;}
+  if(!Number.isFinite(slippage)||slippage<0||slippage>100){setValidationError("El slippage debe estar entre 0 y 100 puntos base.");setValidationLoading(false);return;}
+  if(totalDays<initialDays+testDays){setValidationError("El periodo total debe cubrir la ventana inicial y al menos una ventana de prueba.");setValidationLoading(false);return;}
+  try{
+   const query=new URLSearchParams({days:String(totalDays),initial_window_days:String(initialDays),test_window_days:String(testDays),capital:String(capital),risk_pct:String(risk),fee_pct:String(fee),slippage_bps:String(slippage),simulations:"1000",block_size:"3"});
+   const response=await fetch(`${API}/crypto/validation/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`);
+   const data=await response.json();if(!response.ok)throw new Error(data.detail||"No fue posible completar la validación");
+   setValidationResult(data);
+  }catch(e:any){setValidationError(e.message||"Error ejecutando walk-forward y Monte Carlo");}
+  finally{setValidationLoading(false);}
  }
  async function order(){
   if(!paperEnabled){setNotice("Paper trading está deshabilitado en la demo pública. Ejecuta localmente o espera la integración de cuentas seguras.");return;}
@@ -143,6 +170,47 @@ export default function Home(){
      <p className="signal-note">{backtestResult.notice} El SHORT no descuenta préstamo, funding, margen ni liquidación.</p>
     </div>}
     {!backtestResult&&!backtestError&&<p className="sub">Ejecuta el backtest después de elegir el activo en el panel de señales.</p>}
+   </section>
+
+   <section className="panel validation-panel">
+    <div className="paneltop"><div><div className="eyebrow">OUT-OF-SAMPLE ROBUSTNESS</div><h2>Walk-Forward & Monte Carlo Lab</h2><p>Reglas congeladas · ventanas cronológicas · bootstrap de operaciones netas</p></div><button onClick={runValidation} disabled={validationLoading}>{validationLoading?"Validando historial…":"Ejecutar validación"}</button></div>
+    <div className="validation-controls">
+     <label>Periodo total<select value={validationDays} onChange={e=>setValidationDays(e.target.value)}><option value="730">2 años</option><option value="1095">3 años</option></select></label>
+     <label>Ventana inicial de referencia<select value={validationInitialDays} onChange={e=>setValidationInitialDays(e.target.value)}><option value="365">365 días</option><option value="540">540 días</option></select></label>
+     <label>Ventana fuera de muestra<select value={validationTestDays} onChange={e=>setValidationTestDays(e.target.value)}><option value="30">30 días</option><option value="60">60 días</option><option value="90">90 días</option><option value="180">180 días</option></select></label>
+    </div>
+    <p className="sub">Activo: {cryptoSymbol}. Capital, riesgo, comisión y slippage utilizan los mismos parámetros del Backtest Lab.</p>
+    {validationError&&<div className="notice">{validationError}</div>}
+    {validationResult&&<div className="validation-result">
+     <div className="validation-summary">
+      <article><small>Trades fuera de muestra</small><strong>{validationResult.out_of_sample.metrics.trades}</strong><span>{validationResult.out_of_sample.fold_count} ventanas · {validationResult.out_of_sample.tested_days} días probados</span></article>
+      <article><small>Retorno neto OOS</small><strong className={validationResult.out_of_sample.metrics.net_return_pct>=0?"up":"down"}>{validationResult.out_of_sample.metrics.net_return_pct.toFixed(2)}%</strong><span>{validationResult.out_of_sample.metrics.net_pnl.toLocaleString("en-US",{maximumFractionDigits:2})} USDT agregado</span></article>
+      <article><small>Profit Factor OOS</small><strong>{validationResult.out_of_sample.metrics.profit_factor==null?"—":validationResult.out_of_sample.metrics.profit_factor.toFixed(2)}</strong><span>Después de costes simulados</span></article>
+      <article><small>Drawdown realizado OOS</small><strong className="down">{validationResult.out_of_sample.metrics.max_drawdown_realized_pct.toFixed(2)}%</strong><span>En cierres de operaciones</span></article>
+     </div>
+     <div className="validation-reference"><b>Ventana inicial de referencia (no optimizada):</b> {validationResult.initial_reference_window.metrics.trades} operaciones · retorno {validationResult.initial_reference_window.metrics.net_return_pct.toFixed(2)}% · PF {validationResult.initial_reference_window.metrics.profit_factor==null?"—":validationResult.initial_reference_window.metrics.profit_factor.toFixed(2)}. No se usó para ajustar reglas.</div>
+     <h3>Ventanas fuera de muestra</h3>
+     <div className="tablewrap"><table><thead><tr><th>Fold</th><th>Inicio</th><th>Fin</th><th>Días</th><th>Trades</th><th>Win rate</th><th>Retorno neto</th><th>Profit Factor</th><th>Max DD</th></tr></thead><tbody>
+      {validationResult.out_of_sample.folds.map(f=><tr key={f.fold}><td>{f.fold}</td><td>{new Date(f.test_start).toLocaleDateString()}</td><td>{new Date(f.test_end).toLocaleDateString()}</td><td>{f.test_days}</td><td>{f.metrics.trades}</td><td>{f.metrics.win_rate_pct.toFixed(1)}%</td><td className={f.metrics.net_return_pct>=0?"up":"down"}>{f.metrics.net_return_pct.toFixed(2)}%</td><td>{f.metrics.profit_factor==null?"—":f.metrics.profit_factor.toFixed(2)}</td><td>{f.metrics.max_drawdown_realized_pct.toFixed(2)}%</td></tr>)}
+      {!validationResult.out_of_sample.folds.length&&<tr><td colSpan={9}>No hubo ventanas completas suficientes para evaluar.</td></tr>}
+     </tbody></table></div>
+     <div className="monte-carlo-box">
+      <h3>Monte Carlo · 1,000 simulaciones</h3>
+      {validationResult.monte_carlo.status==="OK"&&validationResult.monte_carlo.ending_equity_percentiles&&validationResult.monte_carlo.max_drawdown_percentiles?<>
+       <div className="mc-grid">
+        <article><small>Capital final P05</small><strong>{validationResult.monte_carlo.ending_equity_percentiles.p05.toLocaleString("en-US",{maximumFractionDigits:0})}</strong></article>
+        <article><small>Capital final mediano P50</small><strong>{validationResult.monte_carlo.ending_equity_percentiles.p50.toLocaleString("en-US",{maximumFractionDigits:0})}</strong></article>
+        <article><small>Capital final P95</small><strong>{validationResult.monte_carlo.ending_equity_percentiles.p95.toLocaleString("en-US",{maximumFractionDigits:0})}</strong></article>
+        <article><small>Prob. bootstrap de pérdida</small><strong>{validationResult.monte_carlo.probability_of_negative_return_pct?.toFixed(1)}%</strong></article>
+        <article><small>Max DD P95</small><strong className="down">{validationResult.monte_carlo.max_drawdown_percentiles.p95.toFixed(2)}%</strong></article>
+        <article><small>Prob. DD mayor a 20%</small><strong>{validationResult.monte_carlo.probability_max_drawdown_over_20_pct?.toFixed(1)}%</strong></article>
+       </div>
+      </>:<div className="mc-insufficient"><b>Muestra insuficiente para Monte Carlo.</b> Se observaron {validationResult.monte_carlo.sample_size} operaciones fuera de muestra; se necesitan al menos {validationResult.monte_carlo.minimum_sample_size}. No mostraremos percentiles con una muestra débil.</div>}
+     </div>
+     <div className="backtest-data"><b>Fuente:</b> {validationResult.provider} · <b>Cobertura:</b> {Object.entries(validationResult.data_coverage_pct).map(([tf,pct])=>tf+" "+pct+"%").join(" · ")} · <b>Reglas:</b> congeladas, sin optimización · <b>Cola no asignada:</b> {validationResult.out_of_sample.unallocated_tail_days} días</div>
+     <p className="signal-note">{validationResult.notice} Monte Carlo es un bootstrap de la muestra histórica, no una probabilidad real de mercado. SHORT no contempla préstamo, funding, margen ni liquidación.</p>
+    </div>}
+    {!validationResult&&!validationError&&<p className="sub">Ejecuta la validación después de seleccionar el activo. Para una muestra útil, comienza con 3 años.</p>}
    </section>
    <div className="twocol">
     <section className="panel"><h2>Paper Trading</h2><p>Orden simulada al último precio validado por el backend.</p>

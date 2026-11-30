@@ -374,6 +374,7 @@ def run_crypto_backtest(
     pair: str,
     config: BacktestConfig | None = None,
     test_start_ms: int | None = None,
+    test_end_ms: int | None = None,
 ) -> dict[str, Any]:
     config = config or BacktestConfig()
     config.validate()
@@ -393,16 +394,29 @@ def run_crypto_backtest(
             (i for i, row in enumerate(signal_rows) if int(row["timestamp"]) >= test_start_ms),
             len(signal_rows),
         )
+    if test_end_ms is None:
+        end_index = len(hourly_rows)
+    else:
+        end_index = next(
+            (i for i, row in enumerate(hourly_rows) if int(row["timestamp"]) >= test_end_ms),
+            len(hourly_rows),
+        )
+    if start_index >= end_index - 1:
+        raise ValueError("No hay suficientes velas dentro del periodo de evaluación.")
+    execution_rows = hourly_rows[:end_index]
     index = start_index
-    while index < len(signal_rows) - 1:
+    while index < end_index - 1:
         row = signal_rows[index]
         if row["signal"] not in {"LONG", "SHORT"} or pd.isna(row["atr14"]):
             index += 1
             continue
-        trade = _simulate_trade(row, hourly_rows, index + 1, equity, config)
+        trade = _simulate_trade(row, execution_rows, index + 1, equity, config)
         if trade is None:
             index += 1
             continue
+        equity_before = equity
+        trade["equity_before"] = round(equity_before, 8)
+        trade["equity_return_pct"] = round(trade["net_pnl"] / equity_before * 100, 8)
         trades.append(trade)
         equity = round(equity + trade["net_pnl"], 8)
         equity_curve.append(equity)
@@ -419,9 +433,7 @@ def run_crypto_backtest(
     losses = [value for value in pnls if value < 0]
     gross_wins = sum(wins)
     gross_losses = abs(sum(losses))
-    if start_index >= len(hourly_rows) - 1:
-        raise ValueError("No hay velas suficientes dentro del periodo evaluado después del calentamiento.")
-    test_hourly_rows = hourly_rows[start_index:]
+    test_hourly_rows = hourly_rows[start_index:end_index]
     first_time = int(test_hourly_rows[0]["timestamp"])
     last_time = int(test_hourly_rows[-1]["timestamp"])
     elapsed_days = max(0.0, (last_time - first_time) / TIMEFRAME_MS["1d"])
