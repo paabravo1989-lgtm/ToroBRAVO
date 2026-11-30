@@ -20,7 +20,7 @@ Para cripto, cada intento de Binance, OKX y Bybit queda registrado separadamente
 
 ### Interpretación de 451 y 403
 
-- **451:** si aparece desde la instancia Render, debe tratarse como rechazo de acceso por política/región del endpoint probado. No se debe cambiar de host a ciegas: registrar host, timestamp, proveedor, símbolo y respuesta; después validar el endpoint público alternativo documentado o usar los fallbacks configurados.
+- **451:** el código HTTP significa «Unavailable For Legal Reasons». Si aparece desde Render, demuestra que el endpoint probado respondió con una restricción de esa clase, pero por sí solo no identifica la regla ni demuestra que la IP de Render esté geobloqueada. Registrar host, región, timestamp y respuesta antes de sacar esa conclusión; mantener el fallback configurado mientras se investiga.
 - **403:** Binance documenta que puede corresponder a reglas del WAF, incluyendo límites de frecuencia o bloqueos de seguridad. Aplicar backoff y revisar el volumen de peticiones/IP; no insistir en bucle.
 - **429/418:** respetar `Retry-After` y suspender temporalmente el proveedor si aplica. El backoff implementado reduce reintentos, pero una mejora posterior puede interpretar explícitamente `Retry-After`.
 
