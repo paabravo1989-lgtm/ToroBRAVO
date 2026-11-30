@@ -26,9 +26,19 @@ app.add_middleware(
 @app.on_event("startup")
 def startup(): init_db()
 
+def paper_writes_enabled() -> bool:
+    return os.getenv("PAPER_TRADING_ENABLED", "true").lower() == "true"
+
 @app.get("/health")
 def health():
-    return {"status":"ok","project":"TORO BRAVO","version":"1.0.0","mode":"paper_only","real_execution":False}
+    return {
+        "status":"ok",
+        "project":"TORO BRAVO",
+        "version":"1.0.0",
+        "mode":"paper_only",
+        "real_execution":False,
+        "paper_trading_enabled":paper_writes_enabled()
+    }
 
 @app.get("/universe")
 def universe(asset_class: AssetClass|None=None):
@@ -66,12 +76,16 @@ class CapitalIn(BaseModel):
     currency:str=Field(default="MXN",min_length=3,max_length=3)
 @app.post("/paper/account/capital")
 def paper_capital(data:CapitalIn):
+    if not paper_writes_enabled():
+        raise HTTPException(status_code=403,detail="Paper trading público deshabilitado hasta integrar autenticación y persistencia por usuario")
     try:return set_starting_cash(data.amount,data.currency)
     except ValueError as e:raise HTTPException(status_code=409,detail=str(e))
 
 @app.post("/paper/orders")
 def paper_order(order:PaperOrderIn):
-    # Orders must be explicitly submitted by the user; no autonomous real-money route exists.
+    # Local paper simulation only until authenticated per-user persistence is deployed.
+    if not paper_writes_enabled():
+        raise HTTPException(status_code=403,detail="Paper trading público deshabilitado hasta integrar autenticación y persistencia por usuario")
     try:
         snap=fetch_snapshot(order.symbol)
         if snap.as_of < datetime.now(timezone.utc)-timedelta(days=5):
