@@ -14,6 +14,7 @@ Proyecto independiente de investigación bursátil y simulación de inversiones 
 - Capa fundamental inicial cuando el proveedor publica datos (P/E, ROE, crecimiento, márgenes y flujo de efectivo).
 - Ranking explicable con cobertura de datos y bloqueos.
 - Crypto Signal Engine con decisiones LONG / SHORT / WAIT sobre 1D, 4H y 1H.
+- Backtesting histórico paginado (6 meses–3 años) con costes, slippage y controles de no anticipación.
 - Entrada, invalidación, stop-loss, objetivos 1R/2R y tamaño teórico con riesgo configurable.
 - Fallback de datos cripto públicos Binance → OKX → Bybit mediante CCXT.
 - Paper trading persistente en SQLite para ejecución local.
@@ -48,8 +49,9 @@ Documentación API: http://127.0.0.1:8000/docs
 Crypto signals:
 - GET /crypto/signal/BTC-USD?capital=10000&risk_pct=1
 - GET /crypto/signals?capital=10000&risk_pct=1
+- GET /crypto/backtest/BTC-USD?days=365&capital=10000&risk_pct=1&fee_pct=0.1&slippage_bps=5
 
-See [docs/CRYPTO_SIGNAL_ENGINE.md](docs/CRYPTO_SIGNAL_ENGINE.md) for entry, exit and validation rules.
+See [docs/CRYPTO_SIGNAL_ENGINE.md](docs/CRYPTO_SIGNAL_ENGINE.md) for entry rules and [docs/CRYPTO_BACKTESTING.md](docs/CRYPTO_BACKTESTING.md) for historical simulation methodology.
 
 ## Ejecutar frontend
 ```powershell
