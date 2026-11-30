@@ -25,7 +25,7 @@ _QUERY_SECRET_RE = re.compile(
     r"(?i)([?&](?:api[_-]?key|client[_-]?secret|secret|access[_-]?token|refresh[_-]?token|auth[_-]?token|token|password|signature|jwt)=)[^&#\s]+"
 )
 _HEADER_SECRET_RE = re.compile(
-    r"(?i)(\b(?:authorization|proxy-authorization|cookie|set-cookie)\b\s*[:=]\s*)(?:bearer\s+)?[^\s,;]+"
+    r"(?i)(\b(?:authorization|proxy-authorization|cookie|set-cookie)\b\s*[:=]\s*)(?:bearer\s+)?[^\r\n]+"
 )
 _BEARER_SECRET_RE = re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]+")
 _ASSIGNMENT_SECRET_RE = re.compile(
