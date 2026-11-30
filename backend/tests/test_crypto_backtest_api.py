@@ -13,7 +13,7 @@ def test_backtest_endpoint_passes_parameters_and_returns_simulation(monkeypatch)
     monkeypatch.setattr(
         main,
         "run_crypto_backtest",
-        lambda symbol, data, provider, pair, config: {
+        lambda symbol, data, provider, pair, config, **kwargs: {
             "symbol": symbol,
             "provider": provider,
             "execution_mode": "HISTORICAL_SIMULATION_ONLY",
