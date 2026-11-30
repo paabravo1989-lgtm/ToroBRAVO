@@ -3,15 +3,16 @@ import os
 import re
 import threading
 import time
+import math
 from datetime import datetime, timezone, timedelta
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
 from .models import AssetClass, Horizon, PaperOrderIn
 from .universe import UNIVERSE
-from .market_data import fetch_snapshot
+from .market_data import fetch_snapshot, fetch_fundamentals, snapshot_cache_state
 from .scoring import score_snapshot
 from .store import init_db, create_order, account, set_starting_cash
 from .crypto_market import fetch_crypto_frames, fetch_crypto_history, crypto_provider_status
@@ -65,8 +66,11 @@ def health_market():
 def health():
     api = _api_health()
     market = market_health()
-    status = "OK" if api["status"] == "OK" and market["status"] == "OK" else (
-        "CAIDO" if market["status"] == "CAIDO" else "DEGRADADO"
+    status = (
+        "OK" if api["status"] == "OK" and market["status"] == "OK"
+        else "CAIDO" if market["status"] == "CAIDO"
+        else "SIN_DATOS" if market["status"] == "SIN_DATOS"
+        else "DEGRADADO"
     )
     return {
         "status": status,
@@ -96,13 +100,73 @@ def market_providers():
 
 
 @app.get("/market/quote/{symbol}")
-def quote(symbol:str):
-    try: return fetch_snapshot(symbol)
-    except Exception as e: raise HTTPException(status_code=502,detail=f"Fallo de proveedor para {symbol}: {e}")
+def quote(symbol: str):
+    try:
+        return fetch_snapshot(symbol)
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Fallo de proveedor para {symbol}: {exc}",
+        )
+
+
+@app.get("/market/fundamentals/{symbol}")
+def market_fundamentals(symbol: str):
+    """Lazy fundamental request; successful results are cached independently for 24 hours."""
+    try:
+        return fetch_fundamentals(symbol)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Fundamentals no disponibles para {symbol}: {type(exc).__name__}",
+        )
 
 SCAN_MAX_CONCURRENCY = max(1, int(os.getenv("SCAN_MAX_CONCURRENCY", "6")))
 SCAN_ASSET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SCAN_ASSET_TIMEOUT_SECONDS", "15")))
+SCAN_MIN_INTERVAL_SECONDS = max(0.0, float(os.getenv("SCAN_MIN_INTERVAL_SECONDS", "300")))
 _GLOBAL_SCAN_SEMAPHORE = threading.BoundedSemaphore(SCAN_MAX_CONCURRENCY)
+_SCAN_RATE_LIMIT_LOCK = threading.RLock()
+_SCAN_LAST_REQUEST: dict[str, float] = {}
+
+
+def _scan_client_key(request: Request) -> str:
+    remote = request.client.host if request.client else "unknown"
+    supplied = re.sub(r"[^A-Za-z0-9_-]", "", request.headers.get("x-toro-client-id", ""))[:64]
+    return f"{remote}:{supplied}" if supplied else str(remote)
+
+
+def _enforce_scan_rate_limit(request: Request) -> None:
+    if SCAN_MIN_INTERVAL_SECONDS <= 0:
+        return
+    key = _scan_client_key(request)
+    now = time.monotonic()
+    with _SCAN_RATE_LIMIT_LOCK:
+        previous = _SCAN_LAST_REQUEST.get(key)
+        if previous is not None:
+            remaining = SCAN_MIN_INTERVAL_SECONDS - (now - previous)
+            if remaining > 0:
+                retry_after = max(1, math.ceil(remaining))
+                raise HTTPException(
+                    status_code=429,
+                    detail={
+                        "code": "SCAN_RATE_LIMITED",
+                        "status": "FRECUENCIA_LIMITADA",
+                        "message": (
+                            f"Ya se ejecutó un escaneo desde este cliente. "
+                            f"Espera {retry_after} segundos antes de solicitar otro."
+                        ),
+                        "retry_after_seconds": retry_after,
+                    },
+                    headers={"Retry-After": str(retry_after)},
+                )
+        _SCAN_LAST_REQUEST[key] = now
+
+
+def clear_scan_rate_limits() -> None:
+    with _SCAN_RATE_LIMIT_LOCK:
+        _SCAN_LAST_REQUEST.clear()
 
 
 def _http_status_from_error(exc: Exception) -> int | None:
@@ -117,17 +181,33 @@ def _http_status_from_error(exc: Exception) -> int | None:
                 return status
         except (TypeError, ValueError):
             pass
-    match = re.search(r"(?:HTTP(?:Error)?\s*|status(?:_code)?[=: ]+|(?:GET|POST|PUT|DELETE)\s+\S+\s+)([1-5]\d\d)\b", str(exc), re.IGNORECASE)
+    match = re.search(r"(?:HTTP(?:Error)?\\s*|status(?:_code)?[=: ]+|(?:GET|POST|PUT|DELETE)\\s+\\S+\\s+)([1-5]\\d\\d)\\b", str(exc), re.IGNORECASE)
     return int(match.group(1)) if match else None
 
 
 @app.get("/scan")
-async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None = None,
-               symbols: str | None = Query(default=None, description="Símbolos separados por coma")):
-    instruments = UNIVERSE if asset_class is None else [x for x in UNIVERSE if x.asset_class == asset_class]
+async def scan(
+    request: Request,
+    horizon: Horizon = Horizon.MEDIUM,
+    asset_class: AssetClass | None = None,
+    symbols: str | None = Query(default=None, description="Símbolos separados por coma"),
+):
+    _enforce_scan_rate_limit(request)
+    instruments = UNIVERSE if asset_class is None else [
+        item for item in UNIVERSE if item.asset_class == asset_class
+    ]
     if symbols:
-        wanted = {x.strip().upper() for x in symbols.split(",") if x.strip()}
-        instruments = [x for x in instruments if x.symbol.upper() in wanted]
+        wanted = {value.strip().upper() for value in symbols.split(",") if value.strip()}
+        instruments = [item for item in instruments if item.symbol.upper() in wanted]
+    if not instruments:
+        raise HTTPException(
+            status_code=422,
+            detail={
+                "code": "EMPTY_UNIVERSE",
+                "status": "SIN_ACTIVOS_SELECCIONADOS",
+                "message": "No hay activos que coincidan con el mercado o los símbolos solicitados.",
+            },
+        )
 
     semaphore = asyncio.Semaphore(SCAN_MAX_CONCURRENCY)
 
@@ -137,15 +217,13 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
             provider_hint = "Binance" if inst.asset_class == AssetClass.CRYPTO else "Yahoo Finance"
             try:
                 def fetch_limited():
-                    # The global semaphore is held by the worker thread until the
-                    # blocking provider call really finishes, even after HTTP timeout.
-                    # A timed-out worker waiting for a slot exits without later
-                    # starting an orphan provider request.
-                    acquired = _GLOBAL_SCAN_SEMAPHORE.acquire(timeout=SCAN_ASSET_TIMEOUT_SECONDS)
+                    acquired = _GLOBAL_SCAN_SEMAPHORE.acquire(
+                        timeout=SCAN_ASSET_TIMEOUT_SECONDS
+                    )
                     if not acquired:
                         raise TimeoutError("Timeout esperando un cupo de consulta del scanner")
                     try:
-                        return fetch_snapshot(inst.symbol)
+                        return fetch_snapshot(inst.symbol, horizon=horizon.value)
                     finally:
                         _GLOBAL_SCAN_SEMAPHORE.release()
 
@@ -153,7 +231,8 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
                     asyncio.to_thread(fetch_limited),
                     timeout=SCAN_ASSET_TIMEOUT_SECONDS,
                 )
-                return score_snapshot(snapshot, horizon), None, snapshot.as_of
+                cache_info = snapshot_cache_state(inst.symbol, horizon.value)
+                return score_snapshot(snapshot, horizon), None, snapshot.as_of, cache_info
             except asyncio.TimeoutError:
                 latency_ms = (time.perf_counter() - started) * 1000
                 message = f"Timeout después de {SCAN_ASSET_TIMEOUT_SECONDS:g} segundos"
@@ -165,7 +244,7 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
                     "symbol": inst.symbol, "provider": provider_hint,
                     "latency_ms": round(latency_ms, 2), "http_status": None,
                     "error": message, "error_type": "TimeoutError",
-                }, None
+                }, None, None
             except Exception as exc:
                 latency_ms = (time.perf_counter() - started) * 1000
                 return None, {
@@ -173,12 +252,22 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
                     "latency_ms": round(latency_ms, 2),
                     "http_status": _http_status_from_error(exc),
                     "error": str(exc)[:300], "error_type": type(exc).__name__,
-                }, None
+                }, None, None
 
     outcomes = await asyncio.gather(*(fetch_one(inst) for inst in instruments))
-    results = [item for item, error, _ in outcomes if item is not None]
-    errors = [error for _, error, _ in outcomes if error is not None]
-    data_timestamps = [as_of for _, error, as_of in outcomes if error is None and as_of is not None]
+    results = [item for item, error, _, _ in outcomes if item is not None]
+    errors = [error for _, error, _, _ in outcomes if error is not None]
+    data_timestamps = [
+        as_of for _, error, as_of, _ in outcomes
+        if error is None and as_of is not None
+    ]
+    cache_states = [state for _, error, _, state in outcomes if error is None and state]
+    cache_summary = {
+        "fresh_count": sum(1 for state in cache_states if state["cache_state"] == "FRESH"),
+        "stale_count": sum(1 for state in cache_states if state["cache_state"] == "STALE"),
+        "miss_count": sum(1 for state in cache_states if state["cache_state"] == "MISS"),
+        "background_refreshes": sum(1 for state in cache_states if state["refreshing"]),
+    }
     results.sort(key=lambda item: item.score, reverse=True)
 
     if not results and errors:
@@ -205,8 +294,13 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
     else:
         scan_status = "COMPLETO"
         message = "Escaneo completado con datos válidos."
+    if cache_summary["stale_count"]:
+        message += (
+            f" Se sirvieron {cache_summary['stale_count']} activos desde caché vencida; "
+            "la actualización ya está ejecutándose en segundo plano."
+        )
 
-    return {
+    payload = {
         "status": scan_status,
         "message": message,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -217,8 +311,10 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
         "opportunity_count": opportunity_count,
         "items": results,
         "errors": errors,
+        "cache": cache_summary,
         "provider_notice": "Acciones, ETFs y México: Yahoo Finance. Cripto: Binance Spot público con fallback OKX y Bybit.",
     }
+    return payload
 
 CRYPTO_SIGNAL_SYMBOLS = ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD")
 
