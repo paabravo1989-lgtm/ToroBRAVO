@@ -131,5 +131,5 @@ def test_backtest_is_read_only_and_has_summary_metrics():
     result = run_crypto_backtest("BTC-USD", frames, "Test", "BTC/USDT")
     assert result["execution_mode"] == "HISTORICAL_SIMULATION_ONLY"
     assert "profit_factor" in result["metrics"]
-    assert "max_drawdown_pct" in result["metrics"]
+    assert "max_drawdown_realized_pct" in result["metrics"]
     assert result["assumptions"]["one_position_at_a_time"] is True
