@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import threading
+import time
 from typing import Any
 
 
@@ -83,7 +84,7 @@ class ProviderTraffic:
             str(provider or "Unknown"),
         )
         now = datetime.now(timezone.utc)
-        monotonic_now = __import__("time").monotonic()
+        monotonic_now = time.monotonic()
         request_bytes = max(0, int(request_bytes_sent or 0))
         response_bytes = max(0, int(response_bytes_received or 0))
         safe_symbol = str(symbol or "Unknown")[:64]
