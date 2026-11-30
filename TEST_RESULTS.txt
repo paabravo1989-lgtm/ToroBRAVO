@@ -1,0 +1,18 @@
+TORO BRAVO 1.0.0 recovery validation
+
+Local validation (2026-11-30):
+- pytest -q: 7 passed.
+- pytest -q second consecutive run: 7 passed.
+- python -m compileall -q app tests: passed.
+
+Paper-trading tests use a temporary SQLite database per test to prevent order state leaking across repeated runs.
+
+GitHub Actions:
+- Backend tests: configured on recovery branch and pull requests to main.
+- Frontend build: Next.js type check and static export configured.
+- Latest results should be checked on the branch before merging.
+
+Scope limitations:
+- Yahoo Finance data availability and timeliness are not guaranteed.
+- Paper trading is local-only until authenticated per-user persistence is implemented.
+- Render Free filesystem is ephemeral; SQLite is not a durable cloud ledger.
