@@ -100,8 +100,8 @@ def quote(symbol:str):
     try: return fetch_snapshot(symbol)
     except Exception as e: raise HTTPException(status_code=502,detail=f"Fallo de proveedor para {symbol}: {e}")
 
-SCAN_MAX_CONCURRENCY = max(1, int(os.getenv("SCAN_MAX_CONCURRENCY", "4")))
-SCAN_ASSET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SCAN_ASSET_TIMEOUT_SECONDS", "30")))
+SCAN_MAX_CONCURRENCY = max(1, int(os.getenv("SCAN_MAX_CONCURRENCY", "6")))
+SCAN_ASSET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SCAN_ASSET_TIMEOUT_SECONDS", "15")))
 _GLOBAL_SCAN_SEMAPHORE = threading.BoundedSemaphore(SCAN_MAX_CONCURRENCY)
 
 
