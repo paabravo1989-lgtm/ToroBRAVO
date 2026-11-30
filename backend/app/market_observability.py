@@ -137,7 +137,9 @@ class ProviderRegistry:
                 item["last_error"] = safe_error
                 item["last_http_status"] = http_status
 
+        query_counts = query_tracker.snapshot()
         payload = {
+            **query_counts,
             "event": "market_provider_result",
             "timestamp": as_iso(now),
             "provider": safe_provider,
@@ -252,6 +254,95 @@ class ProviderRegistry:
         }
 
 
+class QueryTracker:
+    """Thread-safe counters for active provider workers and timed-out orphans."""
+
+    def __init__(self) -> None:
+        self._lock = threading.RLock()
+        self._in_flight = 0
+        self._orphaned = 0
+        self._sequence = 0
+
+    def reset(self) -> None:
+        with self._lock:
+            if self._in_flight or self._orphaned:
+                raise RuntimeError("Cannot reset query tracker while provider workers are active")
+            self._sequence = 0
+
+    def create(self, provider: str, symbol: str) -> dict[str, Any]:
+        with self._lock:
+            self._sequence += 1
+            return {
+                "id": self._sequence,
+                "provider": sanitize_log_text(provider) or "Unknown",
+                "symbol": sanitize_log_text(symbol) or "Unknown",
+                "started": False,
+                "timed_out": False,
+                "orphaned": False,
+                "cancelled": False,
+                "finished": False,
+            }
+
+    def _log(self, event: str, handle: dict[str, Any], level: int) -> None:
+        payload = {
+            "event": event,
+            "timestamp": as_iso(utc_now()),
+            "provider": handle["provider"],
+            "symbol": handle["symbol"],
+            "query_id": handle["id"],
+            "in_flight_queries": self._in_flight,
+            "orphaned_queries": self._orphaned,
+        }
+        logger.log(level, json.dumps(payload, ensure_ascii=False))
+
+    def start(self, handle: dict[str, Any]) -> bool:
+        with self._lock:
+            if handle["cancelled"] or handle["finished"]:
+                return False
+            handle["started"] = True
+            self._in_flight += 1
+            self._log("market_query_started", handle, logging.INFO)
+            return True
+
+    def mark_timeout(self, handle: dict[str, Any]) -> None:
+        with self._lock:
+            if handle["finished"] or handle["timed_out"]:
+                return
+            handle["timed_out"] = True
+            if handle["started"]:
+                handle["orphaned"] = True
+                self._orphaned += 1
+                self._log("market_query_orphaned", handle, logging.WARNING)
+            else:
+                # The worker was still waiting for a semaphore slot. It must
+                # not start a provider request after the HTTP waiter has left.
+                handle["cancelled"] = True
+
+    def finish(self, handle: dict[str, Any]) -> None:
+        with self._lock:
+            if handle["finished"]:
+                return
+            handle["finished"] = True
+            if handle["started"]:
+                self._in_flight = max(0, self._in_flight - 1)
+            if handle["orphaned"]:
+                self._orphaned = max(0, self._orphaned - 1)
+                handle["orphaned"] = False
+                self._log("market_query_orphan_recovered", handle, logging.INFO)
+            elif handle["started"]:
+                self._log("market_query_finished", handle, logging.INFO)
+
+    def snapshot(self) -> dict[str, int]:
+        with self._lock:
+            return {
+                "in_flight_queries": self._in_flight,
+                "orphaned_queries": self._orphaned,
+            }
+
+
+query_tracker = QueryTracker()
+
+
 registry = ProviderRegistry()
 
 
@@ -260,4 +351,22 @@ def record_provider_event(**kwargs: Any) -> None:
 
 
 def market_health() -> dict[str, Any]:
-    return registry.snapshot()
+    from .market_timeouts import MARKET_ORPHAN_DEGRADED_THRESHOLD
+
+    result = registry.snapshot()
+    query_counts = query_tracker.snapshot()
+    degraded_by_orphans = (
+        query_counts["orphaned_queries"] > MARKET_ORPHAN_DEGRADED_THRESHOLD
+    )
+    result.update(query_counts)
+    result["orphan_degraded_threshold"] = MARKET_ORPHAN_DEGRADED_THRESHOLD
+    result["degraded_by_orphans"] = degraded_by_orphans
+    if degraded_by_orphans:
+        result["status"] = "DEGRADADO"
+        result["reason"] = "CONSULTAS_HUERFANAS_SUPERAN_UMBRAL"
+        result["message"] = (
+            f"Hay {query_counts['orphaned_queries']} consultas proveedoras que "
+            f"superaron su timeout y siguen ejecutándose; el umbral es "
+            f"{MARKET_ORPHAN_DEGRADED_THRESHOLD}."
+        )
+    return result
