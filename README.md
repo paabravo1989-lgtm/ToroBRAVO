@@ -99,7 +99,7 @@ Consulta [ROADMAP.md](ROADMAP.md), [ARCHITECTURE.md](ARCHITECTURE.md) y [PROJECT
 - `GET /health/market`: estado por proveedor (Yahoo Finance, Binance, OKX y Bybit), último dato válido, latencia y último error/código HTTP.
 - `GET /health`: resumen combinado de API y mercado.
 - Estados: `OK`, `DEGRADADO` y `CAIDO`. Si no hay observaciones de mercado desde el arranque, el mercado aparece como degradado y no se declara sano por defecto.
-- `GET /scan`: usa TTL cache en proceso, reintentos con backoff+jitter, concurrencia global limitada y timeout por activo. Responde con `COMPLETO`, `PARCIAL` o `SIN_OPORTUNIDADES`; si ningún activo pudo consultarse devuelve HTTP 503 con código `PROVIDER_UNAVAILABLE`.
+- `GET /scan`: usa TTL cache en proceso, reintentos con backoff+jitter, concurrencia global limitada (6 activos simultáneos) y timeout por activo (15 s). Responde con `COMPLETO`, `PARCIAL` o `SIN_OPORTUNIDADES`; si ningún activo pudo consultarse devuelve HTTP 503 con código `PROVIDER_UNAVAILABLE`.
 - Los eventos JSON de proveedor se escriben a stdout con proveedor, símbolo, latencia, éxito/error, código HTTP y timestamp.
 - El dashboard carga salud, scanner y ledger de forma independiente; el inicio de Render se comunica como “Servicio iniciando” y la conexión termina en CAÍDO cuando se agotan los reintentos.
 
