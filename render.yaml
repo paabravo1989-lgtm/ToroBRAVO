@@ -14,6 +14,26 @@ services:
         value: https://toro-bravo-dashboard.onrender.com
       - key: PAPER_TRADING_ENABLED
         value: "false"
+      - key: MARKET_CACHE_TTL_SECONDS
+        value: "1800"
+      - key: MARKET_CACHE_TTL_SWING_SECONDS
+        value: "300"
+      - key: MARKET_CACHE_TTL_MEDIUM_SECONDS
+        value: "1800"
+      - key: MARKET_CACHE_TTL_LONG_SECONDS
+        value: "14400"
+      - key: MARKET_FUNDAMENTALS_TTL_SECONDS
+        value: "86400"
+      - key: YAHOO_HISTORY_LOOKBACK_DAYS
+        value: "330"
+      - key: YAHOO_INDICATOR_BARS
+        value: "220"
+      - key: SCAN_MIN_INTERVAL_SECONDS
+        value: "300"
+      - key: MARKET_OUTBOUND_REQUESTS_PER_HOUR_WARNING
+        value: "250"
+      - key: MARKET_RESPONSE_BYTES_PER_HOUR_WARNING
+        value: "5242880"
 
   - type: web
     name: toro-bravo-dashboard
