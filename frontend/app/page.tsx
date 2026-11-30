@@ -1,6 +1,11 @@
 "use client";
 import {useEffect,useState} from "react";
+import {parseScannerFailure,ScannerErrorList} from "../lib/scanner-errors.cjs";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
+const configuredHealthWindow=Number(process.env.NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS??"90000");
+const HEALTH_STARTUP_TIMEOUT_MS=Number.isFinite(configuredHealthWindow)&&configuredHealthWindow>0?configuredHealthWindow:90000;
+const HEALTH_RETRY_INTERVAL_MS=3000;
+const HEALTH_REQUEST_TIMEOUT_MS=12000;
 type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;provider:string;blockers:string[];factors:Record<string,number>};
 type CryptoBacktest={symbol:string;provider:string;period:{start:string;end:string;calendar_days:number;candles_1h:number};metrics:{trades:number;winning_trades:number;losing_trades:number;win_rate_pct:number;net_pnl:number;net_return_pct:number;annualized_return_pct:number|null;profit_factor:number|null;expectancy_per_trade:number;average_r_multiple:number;max_drawdown_realized_pct:number;ending_equity:number;buy_and_hold_return_pct:number};trades:Array<{side:string;entry_time:number;exit_time:number;entry_price:number;exit_price:number;quantity:number;net_pnl:number;r_multiple:number;exit_reason:string}>;data_coverage_pct:Record<string,number>;assumptions:Record<string,any>;notice:string};
 type CryptoValidation={
@@ -13,7 +18,8 @@ type CryptoValidation={
 type CryptoSignal={symbol:string;market_pair:string;signal:"LONG"|"SHORT"|"WAIT";signal_quality:number;conditions_passed:number;conditions_total:number;entry_price?:number;stop_loss?:number;take_profit_1?:number;take_profit_2?:number;position_units?:number;notional_value?:number;estimated_risk?:number;risk_budget?:number;provider:string;currency:string;market_timestamp:string;daily_bias:string;four_hour_bias:string;entry_checks:Record<string,boolean>;reasons:string[];blockers:string[];note:string;exit_plan:string[]};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
- const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("checking"),[paperEnabled,setPaperEnabled]=useState(false);
+ const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("DEGRADADO"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[providerHealth,setProviderHealth]=useState<Record<string,any>>({}),[paperEnabled,setPaperEnabled]=useState(false);
+ const [scannerStatus,setScannerStatus]=useState("INICIANDO"),[scannerMessage,setScannerMessage]=useState("Preparando consulta de mercado…"),[lastDataTimestamp,setLastDataTimestamp]=useState<string|null>(null),[accountError,setAccountError]=useState("");
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
  const [cryptoSymbol,setCryptoSymbol]=useState("BTC-USD"),[cryptoCapital,setCryptoCapital]=useState("10000"),[cryptoRisk,setCryptoRisk]=useState("1");
  const [cryptoLoading,setCryptoLoading]=useState(false),[cryptoResult,setCryptoResult]=useState<CryptoSignal|null>(null),[cryptoError,setCryptoError]=useState("");
@@ -22,18 +28,93 @@ export default function Home(){
  const [validationDays,setValidationDays]=useState("1095"),[validationInitialDays,setValidationInitialDays]=useState("365"),[validationTestDays,setValidationTestDays]=useState("90");
  const [validationLoading,setValidationLoading]=useState(false),[validationResult,setValidationResult]=useState<CryptoValidation|null>(null),[validationError,setValidationError]=useState("");
 
- async function load(){
-  setLoading(true);setNotice("");
+ async function fetchJson(url:string,timeoutMs:number=10000){
+  const controller=new AbortController();
+  const timer=window.setTimeout(()=>controller.abort(),timeoutMs);
   try{
-   const h=await fetch(API+"/health");const healthData=await h.json();setHealth(h.ok?"API conectada":"API no disponible");setPaperEnabled(Boolean(healthData.paper_trading_enabled));
-   const q=await fetch(`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`);
-   const data=await q.json();if(!q.ok)throw new Error(data.detail||"Error consultando scanner");
-   setRows(data.items||[]);setErrors(data.errors||[]);
-   const a=await fetch(API+"/paper/account");setAccount(await a.json());
-  }catch(e:any){setNotice(e.message||"No fue posible conectar con la API");setRows([])}
-  finally{setLoading(false)}
+   const response=await fetch(url,{signal:controller.signal});
+   let data:any={};
+   try{data=await response.json()}catch{throw new Error(`La API respondió con contenido no JSON (HTTP ${response.status}).`)}
+   return {response,data};
+  }finally{window.clearTimeout(timer)}
  }
- useEffect(()=>{load()},[horizon,market]);
+ async function refreshHealth(){
+  setHealth("INICIANDO");
+  setHealthMessage(`Servicio iniciando… esperando respuesta (máximo ${Math.ceil(HEALTH_STARTUP_TIMEOUT_MS/1000)} s).`);
+  const deadline=Date.now()+HEALTH_STARTUP_TIMEOUT_MS;
+  let lastError="No se recibió respuesta de la API.";
+  while(Date.now()<deadline){
+   const remaining=deadline-Date.now();
+   try{
+    const {response,data}=await fetchJson(API+"/health",Math.min(HEALTH_REQUEST_TIMEOUT_MS,remaining));
+    if(!response.ok)throw new Error(`Health respondió HTTP ${response.status}.`);
+    const apiStatus=data.api?.status||"OK";
+    const market=data.market?.status||"DEGRADADO";
+    setHealth(apiStatus==="OK"?"OK":"CAIDO");
+    setMarketStatus(market);
+    setProviderHealth(data.market?.providers||{});
+    setPaperEnabled(Boolean(data.paper_trading_enabled??data.api?.paper_trading_enabled));
+    setHealthMessage(`API ${apiStatus} · Mercado ${market}. El estado de mercado se basa en el último dato verificado.`);
+    return;
+   }catch(e:any){
+    lastError=e?.name==="AbortError"?"Tiempo de espera agotado al despertar el servicio.":(e.message||"Error de conexión.");
+    const waitMs=Math.min(HEALTH_RETRY_INTERVAL_MS,Math.max(0,deadline-Date.now()));
+    if(waitMs>0){
+     setHealthMessage(`INICIANDO: Render puede estar despertando el servicio. Reintento automático; ${Math.ceil((deadline-Date.now())/1000)} s restantes.`);
+     await new Promise(resolve=>window.setTimeout(resolve,waitMs));
+    }
+   }
+  }
+  setHealth("CAIDO");setMarketStatus("DEGRADADO");
+  setHealthMessage(`API CAÍDA: no hubo respuesta dentro de la ventana de ${Math.ceil(HEALTH_STARTUP_TIMEOUT_MS/1000)} s. ${lastError}`);
+ }
+ async function refreshMarketHealth(){
+  try{
+   const {response,data}=await fetchJson(API+"/health/market",8000);
+   if(response.ok){
+    const status=data.status||"DEGRADADO";
+    setMarketStatus(status);
+    setProviderHealth(data.providers||{});
+    setHealthMessage(`API ${health==="INICIANDO"?"conectada":health} · Mercado ${status}. Se muestran los últimos datos y errores observados.`);
+   }
+  }catch{/* The main health retry owns API connectivity errors. */}
+ }
+ async function refreshScanner(){
+  setLoading(true);setScannerStatus("INICIANDO");setScannerMessage("Consultando proveedores de mercado…");setRows([]);setErrors([]);setLastDataTimestamp(null);
+  try{
+   const query=`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`;
+   const {response,data}=await fetchJson(query,165000);
+   if(!response.ok){
+    const failure=parseScannerFailure(response.status,data);
+    setRows([]);setErrors(failure.errors);
+    setScannerStatus(failure.status);
+    setScannerMessage(failure.message);
+    return;
+   }
+   setRows(data.items||[]);setErrors(data.errors||[]);
+   setScannerStatus(data.status||"COMPLETO");setScannerMessage(data.message||"Escaneo recibido.");
+   setLastDataTimestamp(data.last_data_timestamp||null);
+  }catch(e:any){
+   setRows([]);setErrors([]);setScannerStatus("PROVEEDOR_NO_DISPONIBLE");
+   const msg=e?.name==="AbortError"?"El scanner superó el tiempo máximo de espera.":(e.message||"No fue posible conectar con los proveedores.");
+   setScannerMessage(`Proveedor no disponible: ${msg}`);
+  }finally{setLoading(false)}
+ }
+ async function refreshAccount(){
+  try{
+   const {response,data}=await fetchJson(API+"/paper/account",12000);
+   if(!response.ok)throw new Error(data.detail||`HTTP ${response.status}`);
+   setAccount(data);setAccountError("");
+  }catch(e:any){
+   setAccount(null);setAccountError(e.message||"No fue posible consultar el ledger.");
+  }
+ }
+ async function load(){
+  setNotice("");
+  await Promise.allSettled([refreshHealth(),refreshScanner(),refreshAccount()]);
+  await refreshMarketHealth();
+ }
+ useEffect(()=>{void load()},[horizon,market]);
  async function analyzeCrypto(){
   setCryptoLoading(true);setCryptoError("");setCryptoResult(null);
   const capital=Number(cryptoCapital),risk=Number(cryptoRisk);
@@ -95,18 +176,21 @@ export default function Home(){
    <div className="foot">VERSION 1.0 · PAPER ONLY</div>
   </aside>
   <section className="main">
-   <header><div><div className="eyebrow">CENTRO DE INVESTIGACIÓN</div><h1>Panel de oportunidades</h1><p>Estados Unidos · ETFs · México · Criptoactivos</p></div><span className="status">{health.toUpperCase()}</span></header>
-   <div className="warning">Paper trading exclusivamente. No existe conexión a broker ni ejecución con dinero real. Los datos dependen de la disponibilidad de Yahoo Finance.</div>
-   <div className="metrics"><article><small>Mercados cubiertos</small><strong>04</strong><span>USA / ETF / MX / Crypto</span></article><article><small>Activos en universo</small><strong>22</strong><span>Lista inicial configurable</span></article><article><small>Horizontes</small><strong>03</strong><span>Swing / Mediano / Largo</span></article><article><small>Saldo simulado</small><strong>{account?Number(account.cash_ledger).toLocaleString("es-MX",{maximumFractionDigits:0}):"—"}</strong><span>{account?.account_currency||"MXN"} · ledger</span></article></div>
+   <header><div><div className="eyebrow">CENTRO DE INVESTIGACIÓN</div><h1>Panel de oportunidades</h1><p>Estados Unidos · ETFs · México · Criptoactivos</p></div><span className="status">{`API ${health==="CAIDO"?"CAÍDA":health} · MERCADO ${marketStatus==="CAIDO"?"CAÍDO":marketStatus}` }</span></header>
+   <div className="warning">Paper trading exclusivamente. No existe conexión a broker ni ejecución con dinero real. Los datos dependen de la disponibilidad de Yahoo Finance y de los proveedores públicos de cripto.</div>
+   <p className="sub" role="status">{healthMessage}</p>
+   <p className="sub">{Object.values(providerHealth).map((provider:any)=>(<span key={provider.provider} style={{marginRight:12}}>{provider.provider}: {provider.status==="CAIDO"?"CAÍDO":provider.status} · último dato {provider.last_valid_data_at?new Date(provider.last_valid_data_at).toLocaleString("es-MX"):"sin dato verificado"}{provider.last_http_status? ` · HTTP ${provider.last_http_status}`:""}{provider.last_error? ` · ${provider.last_error}`:""}</span>))}</p>
+   <div className="metrics"><article><small>Mercados cubiertos</small><strong>04</strong><span>USA / ETF / MX / Crypto</span></article><article><small>Activos en universo</small><strong>22</strong><span>Lista inicial configurable</span></article><article><small>Horizontes</small><strong>03</strong><span>Swing / Mediano / Largo</span></article><article><small>Saldo simulado</small><strong>{account?Number(account.cash_ledger).toLocaleString("es-MX",{maximumFractionDigits:0}):"—"}</strong><span>{account?.account_currency||"MXN"} · ledger</span>{accountError&&<span className="down">{accountError}</span>}</article></div>
    <section className="panel">
     <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={load} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
     <div className="filters"><label>Horizonte<select value={horizon} onChange={e=>setHorizon(e.target.value)}><option value="SWING">Swing trading</option><option value="MEDIUM">Mediano plazo</option><option value="LONG">Largo plazo</option></select></label><label>Mercado<select value={market} onChange={e=>setMarket(e.target.value)}><option value="ALL">Todos</option><option value="US_EQUITY">Acciones USA</option><option value="ETF">ETFs</option><option value="MX_EQUITY">Acciones México</option><option value="CRYPTO">Cripto</option></select></label></div>
     {notice&&<div className="notice">{notice}</div>}
+    <div className="notice" role="status"><b>Estado del escáner: {scannerStatus}</b> — {scannerMessage}{lastDataTimestamp&&<span> · Último dato: {new Date(lastDataTimestamp).toLocaleString("es-MX")}</span>}</div>
     <div className="tablewrap"><table><thead><tr><th>Activo</th><th>Fuente</th><th>Precio</th><th>Variación</th><th>Score</th><th>Cobertura</th><th>Clasificación</th><th>Decisión</th></tr></thead><tbody>
     {rows.map(x=><tr key={x.symbol}><td><b>{x.symbol}</b><small>{x.name}</small></td><td><small>{x.provider}</small></td><td>{x.price.toFixed(2)} {x.currency}</td><td className={(x.change_pct||0)>=0?"up":"down"}>{x.change_pct==null?"—":x.change_pct.toFixed(2)+"%"}</td><td><b>{x.score.toFixed(1)}</b></td><td>{x.coverage.toFixed(0)}%</td><td>{x.classification}</td><td><span className={x.decision==="REVISAR"?"review":"blocked"}>{x.decision}</span></td></tr>)}
-    {!rows.length&&<tr><td colSpan={8}>{loading?"Consultando proveedor…":"Sin resultados. Verifica conexión y disponibilidad del proveedor."}</td></tr>}
+    {!rows.length&&<tr><td colSpan={8}>{loading?"Consultando proveedores…":scannerStatus==="SIN_OPORTUNIDADES"?"Los datos están disponibles, pero ningún activo supera los criterios de revisión.":scannerMessage}</td></tr>}
     </tbody></table></div>
-    {errors.length>0&&<details><summary>{errors.length} símbolos sin datos</summary>{errors.map(x=><p key={x.symbol}>{x.symbol}: {x.error}</p>)}</details>}
+    {errors.length>0&&<ScannerErrorList errors={errors}/>}
    </section>
 
    <section className="panel crypto-signal-panel">

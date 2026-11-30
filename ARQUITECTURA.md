@@ -231,3 +231,40 @@ Una rama por tarea, commits Conventional Commits, PR por bloque y CI antes de in
 - No se modificó lógica de aplicación ni se habilitó paper trading público.
 
 **Recomendación:** aprobar primero el Bloque A como tarea aislada. La corrección inmediata es desacoplar el estado health y la carga del saldo del scanner; acompañarla con observabilidad, caché y errores por activo para que el estado refleje disponibilidad real.
+
+---
+
+## 11. Implementación del Bloque A — rama feature/bloque-a-fiabilidad-datos
+
+Esta sección describe los cambios propuestos en esta rama; se incorporarán a main después de revisión del PR.
+
+### Salud y observabilidad
+
+- `GET /health/api` reporta liveness de FastAPI.
+- `GET /health/market` expone estado agregado y estado por proveedor: Yahoo Finance, Binance, OKX y Bybit.
+- `GET /health` combina API y mercado sin confundir ambos estados.
+- Los estados de proveedor son OK, DEGRADADO o CAIDO. Un proveedor sin observaciones desde el arranque aparece DEGRADADO (no se presume saludable ni se marca caído sin evidencia).
+- Cada evento de proveedor registra JSON en stdout: provider, symbol, latency_ms, success, cache_hit, http_status, error, timestamp y data_timestamp.
+- Cripto registra cada intento Binance → OKX → Bybit; se guarda la fuente finalmente usada.
+
+### Scanner y frontend
+
+- Snapshot TTL en memoria, reintentos acotados con backoff exponencial y jitter.
+- Límite global de llamadas activas del scanner y timeout por activo. El worker bloqueante puede terminar después de que venza la espera HTTP; conserva su cupo de concurrencia hasta finalizar.
+- Scanner devuelve COMPLETO, PARCIAL o SIN_OPORTUNIDADES. Si todos los activos fallan, responde HTTP 503 con PROVIDER_UNAVAILABLE y errores individuales.
+- La UI reintenta el endpoint health mientras despierta Render, presenta CAÍDO al agotar intentos y nunca utiliza CHECKING.
+- El saldo consulta `/paper/account` de manera independiente. Los errores individuales del scanner quedan visibles y el último timestamp aparece en la pantalla.
+
+### Configuración añadida
+
+Variables nuevas en `.env.example`: MARKET_CACHE_TTL_SECONDS, MARKET_FETCH_RETRY_ATTEMPTS, MARKET_FETCH_RETRY_BASE_SECONDS, YAHOO_REQUEST_TIMEOUT_SECONDS, SCAN_MAX_CONCURRENCY y SCAN_ASSET_TIMEOUT_SECONDS.
+
+### Persistencia y límites conocidos
+
+SQLite se mantiene local. Render documenta que el filesystem de Web Service Free es efímero; los archivos locales se pierden con restart, deploy y spin-down. El dashboard puede despertar el servicio después de 15 minutos sin tráfico; el arranque puede tardar cerca de un minuto. Postgres es la recomendación para ledger persistente y multiusuario; Persistent Disk + SQLite exige servicio pagado y una única instancia. Ninguna de esas opciones se configura en el Bloque A.
+
+### Evidencia pendiente
+
+El acceso a logs/shell y la región de Render no están disponibles desde este entorno. Por ello no se afirma que Binance responda 451 o 403 desde Render. El Bloque A deja registro HTTP y último estado para verificarlo en Render Logs. La prueba externa debe hacerse desde el Web Service desplegado; una solicitud desde otra región no sería evidencia equivalente.
+
+No se modificó `backend/app/crypto_backtesting.py`.

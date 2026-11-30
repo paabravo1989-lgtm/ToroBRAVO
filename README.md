@@ -92,3 +92,17 @@ Los tickers mexicanos pueden requerir ajuste según serie, listado y cobertura d
 7. Evaluación de modelos IA con fuentes y trazabilidad.
 
 Consulta [ROADMAP.md](ROADMAP.md), [ARCHITECTURE.md](ARCHITECTURE.md) y [PROJECT_STATUS.md](PROJECT_STATUS.md).
+
+## Fiabilidad de datos y estado operativo
+
+- `GET /health/api`: liveness de FastAPI.
+- `GET /health/market`: estado por proveedor (Yahoo Finance, Binance, OKX y Bybit), último dato válido, latencia y último error/código HTTP.
+- `GET /health`: resumen combinado de API y mercado.
+- Estados: `OK`, `DEGRADADO` y `CAIDO`. Si no hay observaciones de mercado desde el arranque, el mercado aparece como degradado y no se declara sano por defecto.
+- `GET /scan`: usa TTL cache en proceso, reintentos con backoff+jitter, concurrencia global limitada (6 activos simultáneos) y timeout por activo (15 s). Responde con `COMPLETO`, `PARCIAL` o `SIN_OPORTUNIDADES`; si ningún activo pudo consultarse devuelve HTTP 503 con código `PROVIDER_UNAVAILABLE`.
+- Los eventos JSON de proveedor se escriben a stdout con proveedor, símbolo, latencia, éxito/error, código HTTP y timestamp.
+- El dashboard carga salud, scanner y ledger de forma independiente; el inicio de Render se comunica como “Servicio iniciando” y la conexión termina en CAÍDO cuando se agotan los reintentos.
+
+Configuración operativa: consulta `.env.example` y [docs/OBSERVABILIDAD_DATOS.md](docs/OBSERVABILIDAD_DATOS.md).
+
+**Persistencia cloud:** SQLite permanece como ledger local de desarrollo. En Render Free el filesystem es efímero y el ledger puede perderse al reiniciar, desplegar o apagar el servicio. No habilitar escritura pública. Postgres es la solución recomendada, pendiente de aprobación e implementación separada.

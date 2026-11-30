@@ -1,4 +1,8 @@
+import asyncio
 import os
+import re
+import threading
+import time
 from datetime import datetime, timezone, timedelta
 
 from fastapi import FastAPI, HTTPException, Query
@@ -14,6 +18,7 @@ from .crypto_market import fetch_crypto_frames, fetch_crypto_history, crypto_pro
 from .crypto_backtesting import BacktestConfig, run_crypto_backtest
 from .crypto_validation import run_crypto_walk_forward
 from .crypto_strategy import analyze_crypto_frames
+from .market_observability import market_health, record_provider_event
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
  description="Investment research and simulated paper trading. No live broker execution.")
@@ -33,17 +38,44 @@ def startup(): init_db()
 def paper_writes_enabled() -> bool:
     return os.getenv("PAPER_TRADING_ENABLED", "true").lower() == "true"
 
+def _api_health() -> dict:
+    return {
+        "status": "OK",
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "version": "1.0.0",
+        "mode": "paper_only",
+        "real_execution": False,
+        "paper_trading_enabled": paper_writes_enabled(),
+    }
+
+
+@app.get("/health/api")
+def health_api():
+    """Liveness only: confirms that the API process can answer requests."""
+    return _api_health()
+
+
+@app.get("/health/market")
+def health_market():
+    """Provider health based on observed validated data, not API process liveness."""
+    return market_health()
+
+
 @app.get("/health")
 def health():
+    api = _api_health()
+    market = market_health()
+    status = "OK" if api["status"] == "OK" and market["status"] == "OK" else (
+        "CAIDO" if market["status"] == "CAIDO" else "DEGRADADO"
+    )
     return {
-        "status":"ok",
-        "project":"TORO BRAVO",
-        "version":"1.0.0",
-        "mode":"paper_only",
-        "real_execution":False,
-        "paper_trading_enabled":paper_writes_enabled(),
-        "crypto_market_primary_provider":"Binance",
-        "crypto_market_authentication_required":False
+        "status": status,
+        "project": "TORO BRAVO",
+        "api": api,
+        "market": market,
+        "paper_trading_enabled": paper_writes_enabled(),
+        "crypto_market_primary_provider": "Binance",
+        "crypto_market_authentication_required": False,
     }
 
 @app.get("/universe")
@@ -68,24 +100,125 @@ def quote(symbol:str):
     try: return fetch_snapshot(symbol)
     except Exception as e: raise HTTPException(status_code=502,detail=f"Fallo de proveedor para {symbol}: {e}")
 
-@app.get("/scan")
-def scan(horizon:Horizon=Horizon.MEDIUM,asset_class:AssetClass|None=None,
-         symbols:str|None=Query(default=None,description="Símbolos separados por coma")):
-    instruments=UNIVERSE if asset_class is None else [x for x in UNIVERSE if x.asset_class==asset_class]
-    if symbols:
-        wanted={x.strip().upper() for x in symbols.split(",")}
-        instruments=[x for x in instruments if x.symbol.upper() in wanted]
-    results=[]; errors=[]
-    for inst in instruments:
-        try:
-            snap=fetch_snapshot(inst.symbol)
-            results.append(score_snapshot(snap,horizon))
-        except Exception as e:
-            errors.append({"symbol":inst.symbol,"error":str(e)})
-    results.sort(key=lambda x:x.score,reverse=True)
-    return {"count":len(results),"items":results,"errors":errors,
-            "provider_notice":"Yahoo Finance via yfinance; disponibilidad, retrasos y cobertura no garantizados."}
+SCAN_MAX_CONCURRENCY = max(1, int(os.getenv("SCAN_MAX_CONCURRENCY", "6")))
+SCAN_ASSET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SCAN_ASSET_TIMEOUT_SECONDS", "15")))
+_GLOBAL_SCAN_SEMAPHORE = threading.BoundedSemaphore(SCAN_MAX_CONCURRENCY)
 
+
+def _http_status_from_error(exc: Exception) -> int | None:
+    for candidate in (
+        getattr(exc, "status_code", None),
+        getattr(exc, "http_status", None),
+        getattr(getattr(exc, "response", None), "status_code", None),
+    ):
+        try:
+            status = int(candidate)
+            if 100 <= status <= 599:
+                return status
+        except (TypeError, ValueError):
+            pass
+    match = re.search(r"(?:HTTP(?:Error)?\s*|status(?:_code)?[=: ]+|(?:GET|POST|PUT|DELETE)\s+\S+\s+)([1-5]\d\d)\b", str(exc), re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+@app.get("/scan")
+async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None = None,
+               symbols: str | None = Query(default=None, description="Símbolos separados por coma")):
+    instruments = UNIVERSE if asset_class is None else [x for x in UNIVERSE if x.asset_class == asset_class]
+    if symbols:
+        wanted = {x.strip().upper() for x in symbols.split(",") if x.strip()}
+        instruments = [x for x in instruments if x.symbol.upper() in wanted]
+
+    semaphore = asyncio.Semaphore(SCAN_MAX_CONCURRENCY)
+
+    async def fetch_one(inst):
+        async with semaphore:
+            started = time.perf_counter()
+            provider_hint = "Binance" if inst.asset_class == AssetClass.CRYPTO else "Yahoo Finance"
+            try:
+                def fetch_limited():
+                    # The global semaphore is held by the worker thread until the
+                    # blocking provider call really finishes, even after HTTP timeout.
+                    # A timed-out worker waiting for a slot exits without later
+                    # starting an orphan provider request.
+                    acquired = _GLOBAL_SCAN_SEMAPHORE.acquire(timeout=SCAN_ASSET_TIMEOUT_SECONDS)
+                    if not acquired:
+                        raise TimeoutError("Timeout esperando un cupo de consulta del scanner")
+                    try:
+                        return fetch_snapshot(inst.symbol)
+                    finally:
+                        _GLOBAL_SCAN_SEMAPHORE.release()
+
+                snapshot = await asyncio.wait_for(
+                    asyncio.to_thread(fetch_limited),
+                    timeout=SCAN_ASSET_TIMEOUT_SECONDS,
+                )
+                return score_snapshot(snapshot, horizon), None, snapshot.as_of
+            except asyncio.TimeoutError:
+                latency_ms = (time.perf_counter() - started) * 1000
+                message = f"Timeout después de {SCAN_ASSET_TIMEOUT_SECONDS:g} segundos"
+                record_provider_event(
+                    provider=provider_hint, symbol=inst.symbol, latency_ms=latency_ms,
+                    success=False, error=message,
+                )
+                return None, {
+                    "symbol": inst.symbol, "provider": provider_hint,
+                    "latency_ms": round(latency_ms, 2), "http_status": None,
+                    "error": message, "error_type": "TimeoutError",
+                }, None
+            except Exception as exc:
+                latency_ms = (time.perf_counter() - started) * 1000
+                return None, {
+                    "symbol": inst.symbol, "provider": provider_hint,
+                    "latency_ms": round(latency_ms, 2),
+                    "http_status": _http_status_from_error(exc),
+                    "error": str(exc)[:300], "error_type": type(exc).__name__,
+                }, None
+
+    outcomes = await asyncio.gather(*(fetch_one(inst) for inst in instruments))
+    results = [item for item, error, _ in outcomes if item is not None]
+    errors = [error for _, error, _ in outcomes if error is not None]
+    data_timestamps = [as_of for _, error, as_of in outcomes if error is None and as_of is not None]
+    results.sort(key=lambda item: item.score, reverse=True)
+
+    if not results and errors:
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "code": "PROVIDER_UNAVAILABLE",
+                "status": "PROVEEDOR_NO_DISPONIBLE",
+                "message": "No se pudo obtener ningún activo. Revisa los errores por símbolo y el estado de proveedores.",
+                "selected_count": len(instruments),
+                "successful_count": 0,
+                "errors": errors,
+                "market_health": market_health(),
+            },
+        )
+
+    opportunity_count = sum(1 for item in results if item.decision == "REVISAR")
+    if errors:
+        scan_status = "PARCIAL"
+        message = "Datos parciales: algunos activos no pudieron consultarse."
+    elif not opportunity_count:
+        scan_status = "SIN_OPORTUNIDADES"
+        message = "Datos disponibles; ningún activo superó los criterios de revisión."
+    else:
+        scan_status = "COMPLETO"
+        message = "Escaneo completado con datos válidos."
+
+    return {
+        "status": scan_status,
+        "message": message,
+        "generated_at": datetime.now(timezone.utc).isoformat(),
+        "last_data_timestamp": max(data_timestamps).isoformat() if data_timestamps else None,
+        "selected_count": len(instruments),
+        "successful_count": len(results),
+        "count": len(results),
+        "opportunity_count": opportunity_count,
+        "items": results,
+        "errors": errors,
+        "provider_notice": "Acciones, ETFs y México: Yahoo Finance. Cripto: Binance Spot público con fallback OKX y Bybit.",
+    }
 
 CRYPTO_SIGNAL_SYMBOLS = ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD")
 

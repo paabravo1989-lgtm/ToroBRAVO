@@ -1,8 +1,17 @@
 from datetime import datetime, timezone
+import json
+import logging
+import os
+import random
+import re
+import threading
+import time
+
 import pandas as pd
 from .universe import UNIVERSE
 from .models import MarketSnapshot, AssetClass
 from .crypto_market import fetch_crypto_frames, TIMEFRAME_MS
+from .market_observability import record_provider_event, sanitize_log_text
 
 def _last_num(series):
     try:
@@ -94,7 +103,7 @@ def _fetch_crypto_snapshot(inst) -> MarketSnapshot:
     )
 
 
-def fetch_snapshot(symbol: str) -> MarketSnapshot:
+def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
     inst = next((x for x in UNIVERSE if x.symbol.upper() == symbol.upper()), None)
     if inst is None:
         raise ValueError(f"Símbolo no incluido en el universo: {symbol}")
@@ -105,7 +114,7 @@ def fetch_snapshot(symbol: str) -> MarketSnapshot:
     except ImportError as exc:
         raise RuntimeError('Falta instalar yfinance. Ejecuta: pip install -r requirements.txt') from exc
     ticker = yf.Ticker(inst.symbol)
-    hist = ticker.history(period="1y", interval="1d", auto_adjust=True)
+    hist = ticker.history(period="1y", interval="1d", auto_adjust=True, timeout=float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12")))
     if hist is None or hist.empty or "Close" not in hist:
         raise RuntimeError(f"El proveedor no devolvió histórico para {symbol}")
     close = hist["Close"].dropna()
@@ -136,8 +145,18 @@ def fetch_snapshot(symbol: str) -> MarketSnapshot:
         atr = _last_num(tr.rolling(14).mean())
         if atr is not None: atr_pct = atr / price * 100
     info = {}
-    try: info = ticker.get_info() or {}
-    except Exception: pass
+    info_started = time.perf_counter()
+    try:
+        info = ticker.get_info() or {}
+    except Exception as exc:
+        logging.getLogger("toro_bravo.market").warning(json.dumps({
+            "event": "market_provider_auxiliary_error", "provider": "Yahoo Finance",
+            "symbol": inst.symbol, "operation": "fundamentals",
+            "latency_ms": round((time.perf_counter() - info_started) * 1000, 2),
+            "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"), "http_status": _extract_http_status(exc),
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+        }, ensure_ascii=False))
+        info = {}
     def ratio(key):
         v = info.get(key)
         try: return float(v) if v is not None else None
@@ -159,3 +178,105 @@ def fetch_snapshot(symbol: str) -> MarketSnapshot:
         pe=ratio("trailingPE"), market_cap=ratio("marketCap"),
         provider="Yahoo Finance via yfinance", as_of=asof.to_pydatetime(), is_demo=False
     )
+
+
+# In-process TTL cache. Only validated successful snapshots enter this cache.
+_CACHE_TTL_SECONDS = max(0.0, float(os.getenv("MARKET_CACHE_TTL_SECONDS", "180")))
+_FETCH_RETRY_ATTEMPTS = max(1, int(os.getenv("MARKET_FETCH_RETRY_ATTEMPTS", "2")))
+_FETCH_RETRY_BASE_SECONDS = max(0.0, float(os.getenv("MARKET_FETCH_RETRY_BASE_SECONDS", "0.35")))
+_YAHOO_TIMEOUT_SECONDS = max(1.0, float(os.getenv("YAHOO_REQUEST_TIMEOUT_SECONDS", "12")))
+_cache_lock = threading.RLock()
+_snapshot_cache: dict[str, tuple[float, MarketSnapshot]] = {}
+
+
+def clear_snapshot_cache() -> None:
+    """Clear the process-local cache (also used by deterministic tests)."""
+    with _cache_lock:
+        _snapshot_cache.clear()
+
+
+def _provider_for_symbol(symbol: str) -> str:
+    inst = next((x for x in UNIVERSE if x.symbol.upper() == symbol.upper()), None)
+    return "Binance" if inst and inst.asset_class == AssetClass.CRYPTO else "Yahoo Finance"
+
+
+def _extract_http_status(exc: Exception) -> int | None:
+    for candidate in (
+        getattr(exc, "status_code", None),
+        getattr(exc, "http_status", None),
+        getattr(getattr(exc, "response", None), "status_code", None),
+    ):
+        try:
+            code = int(candidate)
+            if 100 <= code <= 599:
+                return code
+        except (TypeError, ValueError):
+            pass
+    match = re.search(r"(?:HTTP(?:Error)?\s*|status(?:_code)?[=: ]+|(?:GET|POST|PUT|DELETE)\s+\S+\s+)([1-5]\d\d)\b", str(exc), re.IGNORECASE)
+    return int(match.group(1)) if match else None
+
+
+def _cache_provider(snapshot: MarketSnapshot) -> str:
+    value = (snapshot.exchange or snapshot.provider or "").lower()
+    provider_names = {"okx": "OKX", "bybit": "Bybit", "binance": "Binance", "yahoo": "Yahoo Finance"}
+    for name, display_name in provider_names.items():
+        if name in value:
+            return display_name
+    return _provider_for_symbol(snapshot.symbol)
+
+
+def fetch_snapshot(symbol: str) -> MarketSnapshot:
+    """Fetch a validated snapshot with TTL cache, bounded retries and telemetry."""
+    cache_key = symbol.strip().upper()
+    now = time.monotonic()
+    with _cache_lock:
+        cached = _snapshot_cache.get(cache_key)
+    if cached and now - cached[0] < _CACHE_TTL_SECONDS:
+        snapshot = cached[1]
+        record_provider_event(
+            provider=_cache_provider(snapshot), symbol=cache_key, latency_ms=0,
+            success=True, as_of=snapshot.as_of, cache_hit=True,
+        )
+        return snapshot
+
+    provider_hint = _provider_for_symbol(cache_key)
+    last_error: Exception | None = None
+    logger = logging.getLogger("toro_bravo.market")
+    for attempt in range(1, _FETCH_RETRY_ATTEMPTS + 1):
+        started = time.perf_counter()
+        try:
+            snapshot = _fetch_snapshot_uncached(cache_key)
+            latency_ms = (time.perf_counter() - started) * 1000
+            actual_provider = _cache_provider(snapshot)
+            with _cache_lock:
+                _snapshot_cache[cache_key] = (time.monotonic(), snapshot)
+            record_provider_event(
+                provider=actual_provider, symbol=cache_key, latency_ms=latency_ms,
+                success=True, as_of=snapshot.as_of,
+            )
+            return snapshot
+        except Exception as exc:
+            last_error = exc
+            latency_ms = (time.perf_counter() - started) * 1000
+            http_status = _extract_http_status(exc)
+            # Crypto provider-level attempts are logged by crypto_market.py; do
+            # not misattribute a failed fallback chain to Binance alone.
+            if provider_hint != "Binance":
+                record_provider_event(
+                    provider=provider_hint, symbol=cache_key, latency_ms=latency_ms,
+                    success=False, error=f"{type(exc).__name__}: {str(exc)[:240]}",
+                    http_status=http_status,
+                )
+            else:
+                logger.warning(json.dumps({
+                    "event": "market_provider_chain_error", "provider": "CCXT public fallback chain",
+                    "symbol": cache_key, "latency_ms": round(latency_ms, 2),
+                    "http_status": http_status, "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"),
+                    "attempt": attempt,
+                }, ensure_ascii=False))
+            if attempt < _FETCH_RETRY_ATTEMPTS:
+                delay = _FETCH_RETRY_BASE_SECONDS * (2 ** (attempt - 1)) * random.uniform(0.8, 1.2)
+                time.sleep(delay)
+
+    assert last_error is not None
+    raise last_error

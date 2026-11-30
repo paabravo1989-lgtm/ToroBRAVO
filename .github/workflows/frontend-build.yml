@@ -23,6 +23,8 @@ jobs:
         run: npm install
       - name: Type check
         run: npm run lint
+      - name: Unit and component tests
+        run: npm run test:unit
       - name: Build static site
         run: npm run build
         env:
