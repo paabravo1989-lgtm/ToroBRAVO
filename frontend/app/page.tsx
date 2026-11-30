@@ -13,7 +13,7 @@ type CryptoValidation={
 type CryptoSignal={symbol:string;market_pair:string;signal:"LONG"|"SHORT"|"WAIT";signal_quality:number;conditions_passed:number;conditions_total:number;entry_price?:number;stop_loss?:number;take_profit_1?:number;take_profit_2?:number;position_units?:number;notional_value?:number;estimated_risk?:number;risk_budget?:number;provider:string;currency:string;market_timestamp:string;daily_bias:string;four_hour_bias:string;entry_checks:Record<string,boolean>;reasons:string[];blockers:string[];note:string;exit_plan:string[]};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
- const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("DEGRADADO"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[paperEnabled,setPaperEnabled]=useState(false);
+ const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("DEGRADADO"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[providerHealth,setProviderHealth]=useState<Record<string,any>>({}),[paperEnabled,setPaperEnabled]=useState(false);
  const [scannerStatus,setScannerStatus]=useState("INICIANDO"),[scannerMessage,setScannerMessage]=useState("Preparando consulta de mercado…"),[lastDataTimestamp,setLastDataTimestamp]=useState<string|null>(null),[accountError,setAccountError]=useState("");
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
  const [cryptoSymbol,setCryptoSymbol]=useState("BTC-USD"),[cryptoCapital,setCryptoCapital]=useState("10000"),[cryptoRisk,setCryptoRisk]=useState("1");
@@ -46,6 +46,7 @@ export default function Home(){
     const market=data.market?.status||"DEGRADADO";
     setHealth(apiStatus==="OK"?"OK":"CAIDO");
     setMarketStatus(market);
+    setProviderHealth(data.market?.providers||{});
     setPaperEnabled(Boolean(data.paper_trading_enabled??data.api?.paper_trading_enabled));
     setHealthMessage(`API ${apiStatus} · Mercado ${market}. El estado de mercado se basa en el último dato verificado.`);
     return;
@@ -154,9 +155,10 @@ export default function Home(){
    <div className="foot">VERSION 1.0 · PAPER ONLY</div>
   </aside>
   <section className="main">
-   <header><div><div className="eyebrow">CENTRO DE INVESTIGACIÓN</div><h1>Panel de oportunidades</h1><p>Estados Unidos · ETFs · México · Criptoactivos</p></div><span className="status">{`API ${health} · MERCADO ${marketStatus}`}</span></header>
+   <header><div><div className="eyebrow">CENTRO DE INVESTIGACIÓN</div><h1>Panel de oportunidades</h1><p>Estados Unidos · ETFs · México · Criptoactivos</p></div><span className="status">{`API ${health==="CAIDO"?"CAÍDA":health} · MERCADO ${marketStatus==="CAIDO"?"CAÍDO":marketStatus}` }</span></header>
    <div className="warning">Paper trading exclusivamente. No existe conexión a broker ni ejecución con dinero real. Los datos dependen de la disponibilidad de Yahoo Finance y de los proveedores públicos de cripto.</div>
    <p className="sub" role="status">{healthMessage}</p>
+   <p className="sub">{Object.values(providerHealth).map((provider:any)=>(<span key={provider.provider} style={{marginRight:12}}>{provider.provider}: {provider.status==="CAIDO"?"CAÍDO":provider.status} · último dato {provider.last_valid_data_at?new Date(provider.last_valid_data_at).toLocaleString("es-MX"):"sin dato verificado"}</span>))}</p>
    <div className="metrics"><article><small>Mercados cubiertos</small><strong>04</strong><span>USA / ETF / MX / Crypto</span></article><article><small>Activos en universo</small><strong>22</strong><span>Lista inicial configurable</span></article><article><small>Horizontes</small><strong>03</strong><span>Swing / Mediano / Largo</span></article><article><small>Saldo simulado</small><strong>{account?Number(account.cash_ledger).toLocaleString("es-MX",{maximumFractionDigits:0}):"—"}</strong><span>{account?.account_currency||"MXN"} · ledger</span>{accountError&&<span className="down">{accountError}</span>}</article></div>
    <section className="panel">
     <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={load} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
