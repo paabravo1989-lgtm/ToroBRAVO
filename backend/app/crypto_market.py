@@ -7,8 +7,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any, Callable
+import re
+import time
 
 import ccxt
+from .market_observability import record_provider_event
 
 TIMEFRAME_MS = {"1d": 86_400_000, "4h": 14_400_000, "1h": 3_600_000}
 BINANCE_PUBLIC_API_URL = "https://data-api.binance.vision/api/v3"
@@ -18,6 +21,22 @@ REQUIRED_CANDLES = {"1d": 220, "4h": 220, "1h": 80}
 MAX_DATA_AGE_MS = {"1d": 2 * 86_400_000, "4h": 8 * 3_600_000, "1h": 2 * 3_600_000}
 SUPPORTED_BASES = {"BTC", "ETH", "SOL", "XRP"}
 TIMEFRAMES = ("1d", "4h", "1h")
+
+
+def _extract_http_status(exc: Exception) -> int | None:
+    for candidate in (
+        getattr(exc, "status_code", None),
+        getattr(exc, "http_status", None),
+        getattr(getattr(exc, "response", None), "status_code", None),
+    ):
+        try:
+            code = int(candidate)
+            if 100 <= code <= 599:
+                return code
+        except (TypeError, ValueError):
+            pass
+    match = re.search(r"(?:HTTP(?:Error)?\\s*|status(?:_code)?[=: ]+)([1-5]\\d\\d)", str(exc), re.IGNORECASE)
+    return int(match.group(1)) if match else None
 
 
 def normalize_crypto_pair(symbol: str) -> str:
@@ -141,6 +160,7 @@ def fetch_crypto_frames(
 
     for provider_name, factory in factories:
         exchange = None
+        provider_started = time.perf_counter()
         try:
             exchange = factory()
             frames: dict[str, list[list[float]]] = {}
@@ -156,9 +176,23 @@ def fetch_crypto_frames(
                 if age > MAX_DATA_AGE_MS[timeframe]:
                     raise ValueError(f"{timeframe}: última vela cerrada desactualizada")
                 frames[timeframe] = candles
+            latest_daily_ms = int(frames["1d"][-1][0]) + TIMEFRAME_MS["1d"]
+            record_provider_event(
+                provider=provider_name, symbol=pair,
+                latency_ms=(time.perf_counter() - provider_started) * 1000,
+                success=True,
+                as_of=datetime.fromtimestamp(latest_daily_ms / 1000, tz=timezone.utc),
+            )
             return frames, provider_name, pair
         except Exception as exc:
-            diagnostics.append(f"{provider_name}: {type(exc).__name__}")
+            http_status = _extract_http_status(exc)
+            record_provider_event(
+                provider=provider_name, symbol=pair,
+                latency_ms=(time.perf_counter() - provider_started) * 1000,
+                success=False, error=f"{type(exc).__name__}: {str(exc)[:240]}",
+                http_status=http_status,
+            )
+            diagnostics.append(f"{provider_name}: {type(exc).__name__} HTTP {http_status or '—'}")
         finally:
             if exchange is not None:
                 try:
