@@ -73,7 +73,7 @@ def test_provider_fallback_uses_one_exchange_for_all_frames():
     assert provider == "Backup"
     assert pair == "BTC/USDT"
     assert set(frames) == {"1d", "4h", "1h"}
-    assert all(len(rows) == 300 for rows in frames.values())
+    assert {key: len(rows) for key, rows in frames.items()} == {"1d": 220, "4h": 220, "1h": 80}
     assert first.requested_limits == [("1d", 220), ("4h", 220)]
     assert second.requested_limits == [("1d", 220), ("4h", 220), ("1h", 80)]
     assert first.closed and second.closed
