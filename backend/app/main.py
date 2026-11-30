@@ -10,6 +10,8 @@ from .universe import UNIVERSE
 from .market_data import fetch_snapshot
 from .scoring import score_snapshot
 from .store import init_db, create_order, account, set_starting_cash
+from .crypto_market import fetch_crypto_frames
+from .crypto_strategy import analyze_crypto_frames
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
  description="Investment research and simulated paper trading. No live broker execution.")
@@ -67,6 +69,65 @@ def scan(horizon:Horizon=Horizon.MEDIUM,asset_class:AssetClass|None=None,
     results.sort(key=lambda x:x.score,reverse=True)
     return {"count":len(results),"items":results,"errors":errors,
             "provider_notice":"Yahoo Finance via yfinance; disponibilidad, retrasos y cobertura no garantizados."}
+
+
+CRYPTO_SIGNAL_SYMBOLS = ("BTC-USD", "ETH-USD", "SOL-USD", "XRP-USD")
+
+@app.get("/crypto/signal/{symbol}")
+def crypto_signal(
+    symbol: str,
+    capital: float = Query(default=10_000.0, gt=0, le=1_000_000_000),
+    risk_pct: float = Query(default=1.0, ge=0.1, le=2.0),
+):
+    """Return LONG/SHORT/WAIT analysis. This endpoint never places orders."""
+    try:
+        frames, provider, pair = fetch_crypto_frames(symbol)
+        return analyze_crypto_frames(
+            symbol=symbol,
+            frames=frames,
+            provider=provider,
+            pair=pair,
+            capital=capital,
+            risk_pct=risk_pct,
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=422, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Crypto signal unavailable: {type(e).__name__}")
+
+
+@app.get("/crypto/signals")
+def crypto_signals(
+    capital: float = Query(default=10_000.0, gt=0, le=1_000_000_000),
+    risk_pct: float = Query(default=1.0, ge=0.1, le=2.0),
+):
+    """Scan the supported crypto universe without executing any orders."""
+    items, errors = [], []
+    for symbol in CRYPTO_SIGNAL_SYMBOLS:
+        try:
+            frames, provider, pair = fetch_crypto_frames(symbol)
+            items.append(
+                analyze_crypto_frames(
+                    symbol=symbol,
+                    frames=frames,
+                    provider=provider,
+                    pair=pair,
+                    capital=capital,
+                    risk_pct=risk_pct,
+                )
+            )
+        except Exception as e:
+            errors.append({"symbol": symbol, "error": type(e).__name__, "detail": str(e)})
+    items.sort(key=lambda item: item["signal_quality"], reverse=True)
+    return {
+        "count": len(items),
+        "items": items,
+        "errors": errors,
+        "execution_mode": "ANALYTICAL_ONLY",
+        "notice": "LONG/SHORT are research signals, not financial advice or automatic orders.",
+    }
 
 @app.get("/paper/account")
 def paper_account(): return account()
