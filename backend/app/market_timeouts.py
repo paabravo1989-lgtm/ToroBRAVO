@@ -25,7 +25,7 @@ def _int_env(name: str, default: int, minimum: int) -> int:
 
 # One complete yfinance or CCXT provider-chain attempt, across all requests.
 MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS = _float_env(
-    "MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS", 6.25, 0.1
+    "MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS", 5.75, 0.1
 )
 
 # yfinance history/download timeout is expressed in seconds.
