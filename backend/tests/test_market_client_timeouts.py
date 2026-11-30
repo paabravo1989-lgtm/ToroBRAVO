@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from types import SimpleNamespace
@@ -279,35 +280,53 @@ def test_orphan_threshold_degrades_market_and_recovers(monkeypatch):
 def test_scanner_marks_real_orphan_and_releases_it_after_worker_finishes(monkeypatch):
     release = threading.Event()
     started = threading.Event()
+    loop_ready = threading.Event()
+    loop = asyncio.new_event_loop()
 
     def stalled(_symbol):
         started.set()
-        release.wait(timeout=1.0)
+        release.wait(timeout=5.0)
         return _snapshot("AAPL")
+
+    def run_loop():
+        asyncio.set_event_loop(loop)
+        loop_ready.set()
+        loop.run_forever()
 
     monkeypatch.setattr(main, "fetch_snapshot", stalled)
     monkeypatch.setattr(main, "SCAN_ASSET_TIMEOUT_SECONDS", 0.03)
     monkeypatch.setattr(main, "_GLOBAL_SCAN_SEMAPHORE", threading.BoundedSemaphore(1))
-    client = TestClient(main.app)
+    loop_thread = threading.Thread(target=run_loop, daemon=True)
+    loop_thread.start()
+    assert loop_ready.wait(timeout=1.0)
 
-    response = client.get("/scan?symbols=AAPL")
-    assert started.is_set()
-    assert response.status_code == 503
-    health = client.get("/health/market").json()
-    assert health["in_flight_queries"] == 1
-    assert health["orphaned_queries"] == 1
-    assert health["degraded_by_orphans"] is True
+    try:
+        future = asyncio.run_coroutine_threadsafe(main.scan(symbols="AAPL"), loop)
+        with pytest.raises(Exception) as captured:
+            future.result(timeout=1.0)
+        assert getattr(captured.value, "status_code", None) == 503
+        assert started.is_set()
 
-    release.set()
-    deadline = time.monotonic() + 1.0
-    while time.monotonic() < deadline:
-        health = client.get("/health/market").json()
-        if health["in_flight_queries"] == 0 and health["orphaned_queries"] == 0:
-            break
-        time.sleep(0.01)
+        health = market_health()
+        assert health["in_flight_queries"] == 1
+        assert health["orphaned_queries"] == 1
+        assert health["degraded_by_orphans"] is True
 
-    assert health["in_flight_queries"] == 0
-    assert health["orphaned_queries"] == 0
+        release.set()
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
+            health = market_health()
+            if health["in_flight_queries"] == 0 and health["orphaned_queries"] == 0:
+                break
+            time.sleep(0.01)
+
+        assert health["in_flight_queries"] == 0
+        assert health["orphaned_queries"] == 0
+    finally:
+        release.set()
+        loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(timeout=1.0)
+        loop.close()
 
 
 def test_retry_and_client_timeout_budget_fits_asset_scanner_timeout():
