@@ -11,7 +11,7 @@ import pandas as pd
 from .universe import UNIVERSE
 from .models import MarketSnapshot, AssetClass
 from .crypto_market import fetch_crypto_frames, TIMEFRAME_MS
-from .market_observability import record_provider_event
+from .market_observability import record_provider_event, sanitize_log_text
 
 def _last_num(series):
     try:
@@ -153,7 +153,7 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
             "event": "market_provider_auxiliary_error", "provider": "Yahoo Finance",
             "symbol": inst.symbol, "operation": "fundamentals",
             "latency_ms": round((time.perf_counter() - info_started) * 1000, 2),
-            "error": str(exc)[:240], "http_status": _extract_http_status(exc),
+            "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"), "http_status": _extract_http_status(exc),
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }, ensure_ascii=False))
         info = {}
@@ -271,7 +271,7 @@ def fetch_snapshot(symbol: str) -> MarketSnapshot:
                 logger.warning(json.dumps({
                     "event": "market_provider_chain_error", "provider": "CCXT public fallback chain",
                     "symbol": cache_key, "latency_ms": round(latency_ms, 2),
-                    "http_status": http_status, "error": f"{type(exc).__name__}: {str(exc)[:240]}",
+                    "http_status": http_status, "error": sanitize_log_text(f"{type(exc).__name__}: {str(exc)[:240]}"),
                     "attempt": attempt,
                 }, ensure_ascii=False))
             if attempt < _FETCH_RETRY_ATTEMPTS:
