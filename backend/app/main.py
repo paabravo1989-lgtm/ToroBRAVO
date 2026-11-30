@@ -1,6 +1,7 @@
 import asyncio
 import os
 import re
+import threading
 import time
 from datetime import datetime, timezone, timedelta
 
@@ -101,6 +102,7 @@ def quote(symbol:str):
 
 SCAN_MAX_CONCURRENCY = max(1, int(os.getenv("SCAN_MAX_CONCURRENCY", "4")))
 SCAN_ASSET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SCAN_ASSET_TIMEOUT_SECONDS", "30")))
+_GLOBAL_SCAN_SEMAPHORE = threading.BoundedSemaphore(SCAN_MAX_CONCURRENCY)
 
 
 def _http_status_from_error(exc: Exception) -> int | None:
@@ -134,8 +136,14 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
             started = time.perf_counter()
             provider_hint = "Binance" if inst.asset_class == AssetClass.CRYPTO else "Yahoo Finance"
             try:
+                def fetch_limited():
+                    # The global semaphore is held by the worker thread until the
+                    # blocking provider call really finishes, even after HTTP timeout.
+                    with _GLOBAL_SCAN_SEMAPHORE:
+                        return fetch_snapshot(inst.symbol)
+
                 snapshot = await asyncio.wait_for(
-                    asyncio.to_thread(fetch_snapshot, inst.symbol),
+                    asyncio.to_thread(fetch_limited),
                     timeout=SCAN_ASSET_TIMEOUT_SECONDS,
                 )
                 return score_snapshot(snapshot, horizon), None, snapshot.as_of
