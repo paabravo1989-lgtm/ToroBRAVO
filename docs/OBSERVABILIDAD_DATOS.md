@@ -225,8 +225,8 @@ Para Yahoo el deadline compartido cubre history y get_info (incluyendo las llama
 ### Contadores de consultas
 
 `GET /health/market` ahora incluye:
-- `in_flight_queries`: workers que ya adquirieron una plaza de concurrencia y están ejecutando una consulta de proveedor.
-- `orphaned_queries`: workers cuyo scanner ya agotó su espera, pero que continúan ejecutándose.
+- `in_flight_queries`: workers del **Opportunity Scanner** que ya adquirieron una plaza de concurrencia y están ejecutando `fetch_snapshot()` en `asyncio.to_thread`.
+- `orphaned_queries`: workers del **Opportunity Scanner** cuyo scanner ya agotó su espera, pero que continúan ejecutándose.
 - `orphan_degraded_threshold`: umbral configurable.
 - `degraded_by_orphans` y `reason`/`message` cuando se supera el umbral.
 
@@ -240,7 +240,7 @@ El valor predeterminado es 0; un contador de huérfanos mayor que cero fuerza el
 - `market_query_finished`: el worker terminó dentro de su espera normal.
 - `market_provider_result`: ahora incluye también `in_flight_queries` y `orphaned_queries`.
 
-Todos incluyen identificador de consulta, proveedor, símbolo y contadores en el instante del evento.
+Todos incluyen identificador de consulta, proveedor, símbolo y contadores en el instante del evento. El alcance de estos contadores es el scanner que usa `asyncio.to_thread`; no cuentan llamadas bloqueantes realizadas directamente por otros endpoints (por ejemplo, consultas cripto fuera de `/scan`) ni tareas que aún esperan una plaza del semáforo global.
 
 ### Pruebas agregadas
 
