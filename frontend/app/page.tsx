@@ -1,6 +1,7 @@
 "use client";
 import {useEffect,useState} from "react";
 import {parseScannerFailure,ScannerErrorList} from "../lib/scanner-errors.cjs";
+import {scannerCacheKey,readScannerCache,writeScannerCache,getScannerClientId,initialDashboardEndpoints} from "../lib/scanner-cache.cjs";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
 const configuredHealthWindow=Number(process.env.NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS??"90000");
 const HEALTH_STARTUP_TIMEOUT_MS=Number.isFinite(configuredHealthWindow)&&configuredHealthWindow>0?configuredHealthWindow:90000;
@@ -18,8 +19,9 @@ type CryptoValidation={
 type CryptoSignal={symbol:string;market_pair:string;signal:"LONG"|"SHORT"|"WAIT";signal_quality:number;conditions_passed:number;conditions_total:number;entry_price?:number;stop_loss?:number;take_profit_1?:number;take_profit_2?:number;position_units?:number;notional_value?:number;estimated_risk?:number;risk_budget?:number;provider:string;currency:string;market_timestamp:string;daily_bias:string;four_hour_bias:string;entry_checks:Record<string,boolean>;reasons:string[];blockers:string[];note:string;exit_plan:string[]};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
- const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("DEGRADADO"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[providerHealth,setProviderHealth]=useState<Record<string,any>>({}),[paperEnabled,setPaperEnabled]=useState(false);
- const [scannerStatus,setScannerStatus]=useState("INICIANDO"),[scannerMessage,setScannerMessage]=useState("Preparando consulta de mercado…"),[lastDataTimestamp,setLastDataTimestamp]=useState<string|null>(null),[accountError,setAccountError]=useState("");
+ const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("SIN_DATOS"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[providerHealth,setProviderHealth]=useState<Record<string,any>>({}),[paperEnabled,setPaperEnabled]=useState(false);
+ const [scannerStatus,setScannerStatus]=useState("SIN_EJECUTAR"),[scannerMessage,setScannerMessage]=useState("No hay escaneo ejecutado para estos filtros. Usa Actualizar scanner cuando necesites datos nuevos."),[lastDataTimestamp,setLastDataTimestamp]=useState<string|null>(null),[lastScanGeneratedAt,setLastScanGeneratedAt]=useState<string|null>(null),[lastScanSavedAt,setLastScanSavedAt]=useState<string|null>(null),[accountError,setAccountError]=useState("");
+ const [symbols,setSymbols]=useState("");
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
  const [cryptoSymbol,setCryptoSymbol]=useState("BTC-USD"),[cryptoCapital,setCryptoCapital]=useState("10000"),[cryptoRisk,setCryptoRisk]=useState("1");
  const [cryptoLoading,setCryptoLoading]=useState(false),[cryptoResult,setCryptoResult]=useState<CryptoSignal|null>(null),[cryptoError,setCryptoError]=useState("");
@@ -28,11 +30,11 @@ export default function Home(){
  const [validationDays,setValidationDays]=useState("1095"),[validationInitialDays,setValidationInitialDays]=useState("365"),[validationTestDays,setValidationTestDays]=useState("90");
  const [validationLoading,setValidationLoading]=useState(false),[validationResult,setValidationResult]=useState<CryptoValidation|null>(null),[validationError,setValidationError]=useState("");
 
- async function fetchJson(url:string,timeoutMs:number=10000){
+ async function fetchJson(url:string,timeoutMs:number=10000,init:RequestInit={}){
   const controller=new AbortController();
   const timer=window.setTimeout(()=>controller.abort(),timeoutMs);
   try{
-   const response=await fetch(url,{signal:controller.signal});
+   const response=await fetch(url,{...init,signal:controller.signal});
    let data:any={};
    try{data=await response.json()}catch{throw new Error(`La API respondió con contenido no JSON (HTTP ${response.status}).`)}
    return {response,data};
@@ -79,26 +81,60 @@ export default function Home(){
    }
   }catch{/* The main health retry owns API connectivity errors. */}
  }
+ function restoreScannerCache(){
+  const key=scannerCacheKey(horizon,market,symbols);
+  const cached=readScannerCache(window.localStorage,key);
+  if(!cached){
+   setRows([]);setErrors([]);setLastDataTimestamp(null);setLastScanGeneratedAt(null);setLastScanSavedAt(null);
+   setScannerStatus("SIN_EJECUTAR");
+   setScannerMessage("No hay resultado guardado para estos filtros. Usa Actualizar scanner para consultar los proveedores.");
+   return;
+  }
+  const data=cached.payload;
+  setRows((data.items||[]) as Row[]);setErrors((data.errors||[]) as any[]);
+  setScannerStatus(data.status||"COMPLETO");
+  setScannerMessage((data.message||"Último escaneo recuperado del navegador.")+" Mostrando el último resultado guardado; no se consultaron proveedores.");
+  setLastDataTimestamp(data.last_data_timestamp||null);
+  setLastScanGeneratedAt(data.generated_at||null);
+  setLastScanSavedAt(cached.savedAt||null);
+ }
  async function refreshScanner(){
-  setLoading(true);setScannerStatus("INICIANDO");setScannerMessage("Consultando proveedores de mercado…");setRows([]);setErrors([]);setLastDataTimestamp(null);
+  setLoading(true);
+  setScannerStatus("ACTUALIZANDO");
+  setScannerMessage(rows.length
+   ?"Actualizando bajo demanda; se conserva el resultado anterior hasta recibir una respuesta."
+   :"Consultando proveedores porque solicitaste actualizar el scanner…");
+  setErrors([]);
   try{
-   const query=`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`;
-   const {response,data}=await fetchJson(query,165000);
+   const params=new URLSearchParams({horizon});
+   if(market!=="ALL")params.set("asset_class",market);
+   if(symbols.trim())params.set("symbols",symbols.split(",").map(x=>x.trim()).filter(Boolean).join(","));
+   const clientId=getScannerClientId(window.localStorage);
+   const {response,data}=await fetchJson(API+"/scan?"+params.toString(),165000,{
+    headers:{"X-Toro-Client-ID":clientId}
+   });
    if(!response.ok){
     const failure=parseScannerFailure(response.status,data);
-    setRows([]);setErrors(failure.errors);
     setScannerStatus(failure.status);
     setScannerMessage(failure.message);
+    setErrors(failure.errors);
     return;
    }
-   setRows(data.items||[]);setErrors(data.errors||[]);
+   setRows((data.items||[]) as Row[]);setErrors(data.errors||[]);
    setScannerStatus(data.status||"COMPLETO");setScannerMessage(data.message||"Escaneo recibido.");
    setLastDataTimestamp(data.last_data_timestamp||null);
+   setLastScanGeneratedAt(data.generated_at||null);
+   const key=scannerCacheKey(horizon,market,symbols);
+   const saved=writeScannerCache(window.localStorage,key,data);
+   setLastScanSavedAt(saved?.savedAt||null);
   }catch(e:any){
-   setRows([]);setErrors([]);setScannerStatus("PROVEEDOR_NO_DISPONIBLE");
    const msg=e?.name==="AbortError"?"El scanner superó el tiempo máximo de espera.":(e.message||"No fue posible conectar con los proveedores.");
-   setScannerMessage(`Proveedor no disponible: ${msg}`);
-  }finally{setLoading(false)}
+   setScannerStatus("PROVEEDOR_NO_DISPONIBLE");
+   setScannerMessage("No se actualizó el último resultado guardado: "+msg);
+  }finally{
+   setLoading(false);
+   void refreshMarketHealth();
+  }
  }
  async function refreshAccount(){
   try{
@@ -111,10 +147,16 @@ export default function Home(){
  }
  async function load(){
   setNotice("");
-  await Promise.allSettled([refreshHealth(),refreshScanner(),refreshAccount()]);
+  const endpoints=initialDashboardEndpoints(API);
+  await Promise.allSettled(endpoints.map((endpoint)=>{
+   if(endpoint.endsWith("/health"))return refreshHealth();
+   if(endpoint.endsWith("/paper/account"))return refreshAccount();
+   return Promise.resolve();
+  }));
   await refreshMarketHealth();
  }
- useEffect(()=>{void load()},[horizon,market]);
+ useEffect(()=>{void load()},[]);
+ useEffect(()=>{restoreScannerCache()},[horizon,market,symbols]);
  async function analyzeCrypto(){
   setCryptoLoading(true);setCryptoError("");setCryptoResult(null);
   const capital=Number(cryptoCapital),risk=Number(cryptoRisk);
@@ -182,10 +224,10 @@ export default function Home(){
    <p className="sub">{Object.values(providerHealth).map((provider:any)=>(<span key={provider.provider} style={{marginRight:12}}>{provider.provider}: {provider.status==="CAIDO"?"CAÍDO":provider.status} · último dato {provider.last_valid_data_at?new Date(provider.last_valid_data_at).toLocaleString("es-MX"):"sin dato verificado"}{provider.last_http_status? ` · HTTP ${provider.last_http_status}`:""}{provider.last_error? ` · ${provider.last_error}`:""}</span>))}</p>
    <div className="metrics"><article><small>Mercados cubiertos</small><strong>04</strong><span>USA / ETF / MX / Crypto</span></article><article><small>Activos en universo</small><strong>22</strong><span>Lista inicial configurable</span></article><article><small>Horizontes</small><strong>03</strong><span>Swing / Mediano / Largo</span></article><article><small>Saldo simulado</small><strong>{account?Number(account.cash_ledger).toLocaleString("es-MX",{maximumFractionDigits:0}):"—"}</strong><span>{account?.account_currency||"MXN"} · ledger</span>{accountError&&<span className="down">{accountError}</span>}</article></div>
    <section className="panel">
-    <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={load} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
-    <div className="filters"><label>Horizonte<select value={horizon} onChange={e=>setHorizon(e.target.value)}><option value="SWING">Swing trading</option><option value="MEDIUM">Mediano plazo</option><option value="LONG">Largo plazo</option></select></label><label>Mercado<select value={market} onChange={e=>setMarket(e.target.value)}><option value="ALL">Todos</option><option value="US_EQUITY">Acciones USA</option><option value="ETF">ETFs</option><option value="MX_EQUITY">Acciones México</option><option value="CRYPTO">Cripto</option></select></label></div>
+    <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={refreshScanner} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
+    <div className="filters"><label>Horizonte<select value={horizon} onChange={e=>setHorizon(e.target.value)}><option value="SWING">Swing trading</option><option value="MEDIUM">Mediano plazo</option><option value="LONG">Largo plazo</option></select></label><label>Mercado<select value={market} onChange={e=>setMarket(e.target.value)}><option value="ALL">Todos</option><option value="US_EQUITY">Acciones USA</option><option value="ETF">ETFs</option><option value="MX_EQUITY">Acciones México</option><option value="CRYPTO">Cripto</option></select></label><label>Activos (opcional, separados por coma)<input value={symbols} onChange={e=>setSymbols(e.target.value)} placeholder="AAPL,MSFT,BTC-USD"/></label></div>
     {notice&&<div className="notice">{notice}</div>}
-    <div className="notice" role="status"><b>Estado del escáner: {scannerStatus}</b> — {scannerMessage}{lastDataTimestamp&&<span> · Último dato: {new Date(lastDataTimestamp).toLocaleString("es-MX")}</span>}</div>
+    <div className="notice" role="status"><b>Estado del escáner: {scannerStatus}</b> — {scannerMessage}{lastDataTimestamp&&<span> · Datos de mercado: {new Date(lastDataTimestamp).toLocaleString("es-MX")}</span>}{lastScanGeneratedAt&&<span> · Escaneo generado: {new Date(lastScanGeneratedAt).toLocaleString("es-MX")}</span>}{lastScanSavedAt&&<span> · Guardado en este navegador: {new Date(lastScanSavedAt).toLocaleString("es-MX")}</span>}</div>
     <div className="tablewrap"><table><thead><tr><th>Activo</th><th>Fuente</th><th>Precio</th><th>Variación</th><th>Score</th><th>Cobertura</th><th>Clasificación</th><th>Decisión</th></tr></thead><tbody>
     {rows.map(x=><tr key={x.symbol}><td><b>{x.symbol}</b><small>{x.name}</small></td><td><small>{x.provider}</small></td><td>{x.price.toFixed(2)} {x.currency}</td><td className={(x.change_pct||0)>=0?"up":"down"}>{x.change_pct==null?"—":x.change_pct.toFixed(2)+"%"}</td><td><b>{x.score.toFixed(1)}</b></td><td>{x.coverage.toFixed(0)}%</td><td>{x.classification}</td><td><span className={x.decision==="REVISAR"?"review":"blocked"}>{x.decision}</span></td></tr>)}
     {!rows.length&&<tr><td colSpan={8}>{loading?"Consultando proveedores…":scannerStatus==="SIN_OPORTUNIDADES"?"Los datos están disponibles, pero ningún activo supera los criterios de revisión.":scannerMessage}</td></tr>}
