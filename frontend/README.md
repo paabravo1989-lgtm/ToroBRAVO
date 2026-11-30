@@ -1,20 +1,42 @@
-# Dashboard
+# Frontend — Next.js dashboard
 
-Static HTML/CSS/JavaScript interface for the first public demo.
+The original TORO BRAVO 1.0.0 dashboard is built with Next.js 16, React 19 and TypeScript.
 
-## Local preview
+## Local development
 
-1. Start the backend using the instructions in the root README.
-2. From this directory, run:
+Requirements: Node.js 20.9 or newer.
+
+From this directory:
 
 ```bash
-python -m http.server 3000
+npm install
 ```
 
-3. Open http://127.0.0.1:3000.
+Create `.env.local`:
 
-The source config points to the local backend at http://127.0.0.1:8000. The Render build script writes a generated config.js using the API URL provided by the Render Blueprint.
+```dotenv
+NEXT_PUBLIC_API_URL=http://127.0.0.1:8000
+```
 
-## Scope
+Start the development server:
 
-This first dashboard displays the API's quantitative response. It does not contain AI explanations, persistence, backtesting, or paper trading yet.
+```bash
+npm run dev
+```
+
+Open http://localhost:3000.
+
+## Production static export
+
+The project uses `output: "export"` in `next.config.ts`. The build command produces the static site in `out/`, which is published by Render Static Site.
+
+Render supplies `NEXT_PUBLIC_API_URL` at build time, referencing the deployed FastAPI service. This variable is public and must contain only the API base URL, never credentials.
+
+## Dashboard modules
+
+- Opportunity Scanner: market filter and horizon selector.
+- Ranking table: score, coverage, classification and decision.
+- Paper Trading: local simulated orders.
+- Position summary: quantities, average costs and order count.
+
+The paper-trading write controls are disabled in the public deployment until authenticated per-user accounts and durable storage are connected. They remain available for local development.

@@ -1,42 +1,24 @@
-# Publicación gratuita
+# Deployment — TORO BRAVO 1.0.0
 
-## Arquitectura de publicación propuesta
+The Render Blueprint in the repository root defines two services:
 
-- Repositorio público: GitHub, como código fuente y control de versiones.
-- API: Render Web Service en el plan Free.
-- Dashboard: Render Static Site en el plan Free.
-- Datos de mercado: Binance public endpoints vía CCXT.
-- Persistencia: Supabase existente, cuando se reintegre y vuelva a validarse.
+1. `toro-bravo-api`: Python 3.12 FastAPI web service.
+2. `toro-bravo-dashboard`: Next.js static export served by Render Static Site.
 
-## Importante sobre el plan gratuito
+The Next.js app is configured with `output: "export"` and publishes the `frontend/out` directory. The static site receives `NEXT_PUBLIC_API_URL` from the API service's `RENDER_EXTERNAL_URL` at build time. The API allows CORS from the public dashboard URL.
 
-Render permite publicar servicios web y sitios estáticos en el plan gratuito. Los servicios web gratuitos se suspenden tras 15 minutos sin tráfico y la siguiente petición puede tardar aproximadamente un minuto en reactivarlos. El almacenamiento local del servicio es efímero. El plan gratuito también tiene límites de horas de instancia, ancho de banda y minutos de compilación. Es adecuado para una demo o proyecto personal, no para producción crítica.
+## Important data and paper-trading limits
 
-No crear una base de datos Postgres de Render para datos persistentes del proyecto: las bases Postgres gratuitas tienen fecha de expiración. La persistencia de la aplicación se integrará posteriormente con el proyecto Supabase existente.
+- Yahoo Finance/yfinance is not a guaranteed institutional real-time feed.
+- Render Free backend filesystem is ephemeral. SQLite cannot be treated as durable cloud storage.
+- Public paper trading is disabled in the Blueprint until user authentication and per-user persistence are implemented.
+- Do not place service-role keys or private API credentials in the public repository or NEXT_PUBLIC variables.
 
-## Despliegue con Blueprint
+## Deployment process
 
-1. Inicia sesión en Render y conecta tu cuenta de GitHub.
-2. Selecciona New +, Blueprint.
-3. Elige el repositorio público paabravo1989-lgtm/ToroBRAVO.
-4. Render leerá render.yaml y propondrá crear la API y el dashboard.
-5. Revisa que ambos servicios utilicen el plan Free.
-6. Ejecuta el despliegue.
-7. Cuando termine, abre primero la URL del dashboard.
-8. Prueba BTC/USDT en 4h y comprueba el estado de la conexión a la API.
-
-El dashboard obtiene la dirección pública de la API mediante una referencia entre servicios de Render. No se requiere insertar una URL ni una clave secreta en el código.
-
-## Límites y seguridad
-
-- No agregues secretos a render.yaml ni a archivos del repositorio.
-- La API inicial solo consulta datos públicos y permite peticiones GET.
-- No hay endpoints de ejecución de órdenes.
-- El servicio gratuito puede despertar lentamente tras la inactividad.
-- No usar esta infraestructura gratuita como sistema de trading ni como servicio crítico.
-
-## Recursos oficiales
-
-- Render Free: https://render.com/docs/free
-- Render Blueprints: https://render.com/docs/blueprint-spec
-- Primer despliegue: https://render.com/docs/your-first-deploy
+1. Validate backend tests and frontend build in GitHub Actions.
+2. Merge the recovery branch into `main` only after review.
+3. Render detects the main-branch commit and runs the Blueprint build.
+4. Verify API `/health`, `/universe`, and `/scan`.
+5. Verify the dashboard loads and reaches the API without CORS errors.
+6. Check provider data freshness and symbol coverage before using rankings.

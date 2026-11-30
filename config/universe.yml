@@ -1,0 +1,16 @@
+project: TORO BRAVO
+markets:
+  US_EQUITY: {enabled: true, currency: USD, venues: [NYSE, NASDAQ]}
+  ETF: {enabled: true, currency: USD, venues: [NYSE_ARCA, NASDAQ]}
+  MX_EQUITY: {enabled: true, currency: MXN, venues: [BMV, BIVA]}
+  CRYPTO: {enabled: true, currency: USD, venues: [CRYPTO]}
+horizons: [SWING, MEDIUM, LONG]
+paper_trading:
+  enabled: true
+  real_execution_enabled: false
+  require_provider_price: true
+  require_risk_validation: true
+risk_defaults:
+  max_risk_per_trade_pct: 1.0
+  max_single_position_pct: 10.0
+  max_portfolio_drawdown_pct: 15.0

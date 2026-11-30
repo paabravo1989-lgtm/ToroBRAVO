@@ -8,17 +8,23 @@ services:
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.11
       - key: CORS_ORIGINS
-        value: "*"
+        value: https://toro-bravo-dashboard.onrender.com
+      - key: PAPER_TRADING_ENABLED
+        value: "false"
 
   - type: web
     name: toro-bravo-dashboard
     runtime: static
     rootDir: frontend
-    buildCommand: python build_config.py
-    staticPublishPath: ./dist
+    buildCommand: npm install && npm run build
+    staticPublishPath: ./out
     envVars:
-      - key: API_BASE_URL
+      - key: NODE_VERSION
+        value: 22.16.0
+      - key: NEXT_PUBLIC_API_URL
         fromService:
           type: web
           name: toro-bravo-api

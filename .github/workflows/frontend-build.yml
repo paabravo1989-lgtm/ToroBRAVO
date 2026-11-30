@@ -1,0 +1,29 @@
+name: Frontend build
+
+on:
+  push:
+    branches: [main, restore/toro-bravo-1.0.0]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: npm install
+      - name: Type check
+        run: npm run lint
+      - name: Build static site
+        run: npm run build
+        env:
+          NEXT_PUBLIC_API_URL: https://toro-bravo-api.onrender.com

@@ -1,0 +1,64 @@
+"use client";
+import {useEffect,useState} from "react";
+const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
+type Row={symbol:string;name:string;currency:string;price:number;change_pct:number|null;score:number;coverage:number;classification:string;decision:string;horizon:string;blockers:string[];factors:Record<string,number>};
+export default function Home(){
+ const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
+ const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("checking"),[paperEnabled,setPaperEnabled]=useState(false);
+ const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
+ async function load(){
+  setLoading(true);setNotice("");
+  try{
+   const h=await fetch(API+"/health");const healthData=await h.json();setHealth(h.ok?"API conectada":"API no disponible");setPaperEnabled(Boolean(healthData.paper_trading_enabled));
+   const q=await fetch(`${API}/scan?horizon=${horizon}${market==="ALL"?"":"&asset_class="+market}`);
+   const data=await q.json();if(!q.ok)throw new Error(data.detail||"Error consultando scanner");
+   setRows(data.items||[]);setErrors(data.errors||[]);
+   const a=await fetch(API+"/paper/account");setAccount(await a.json());
+  }catch(e:any){setNotice(e.message||"No fue posible conectar con la API");setRows([])}
+  finally{setLoading(false)}
+ }
+ useEffect(()=>{load()},[horizon,market]);
+ async function order(){
+  if(!paperEnabled){setNotice("Paper trading está deshabilitado en la demo pública. Ejecuta localmente o espera la integración de cuentas seguras.");return;}
+  setNotice("Validando precio y riesgo...");
+  try{
+   const r=await fetch(API+"/paper/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol,side,quantity:Number(qty),reference_price:1,currency:"USD",note:"Orden paper desde dashboard"})});
+   const d=await r.json();if(!r.ok)throw new Error(d.detail||"Orden rechazada");
+   setNotice(`Orden simulada ${d.side} ${d.quantity} ${d.symbol} a ${d.reference_price} ${d.currency}`);
+   await load();
+  }catch(e:any){setNotice(e.message)}
+ }
+ return <main className="app">
+  <aside className="sidebar"><div className="logo">TORO <b>BRAVO</b></div><div className="tag">INVESTMENT INTELLIGENCE</div>
+   {["Dashboard","Opportunity Scanner","Fundamental Research","Technical Analysis","Quant Lab","Paper Trading","Portfolio Risk","Market Intelligence"].map((x,i)=><div className={"nav "+(!i?"active":"")} key={x}>{x}</div>)}
+   <div className="foot">VERSION 1.0 · PAPER ONLY</div>
+  </aside>
+  <section className="main">
+   <header><div><div className="eyebrow">CENTRO DE INVESTIGACIÓN</div><h1>Panel de oportunidades</h1><p>Estados Unidos · ETFs · México · Criptoactivos</p></div><span className="status">{health.toUpperCase()}</span></header>
+   <div className="warning">Paper trading exclusivamente. No existe conexión a broker ni ejecución con dinero real. Los datos dependen de la disponibilidad de Yahoo Finance.</div>
+   <div className="metrics"><article><small>Mercados cubiertos</small><strong>04</strong><span>USA / ETF / MX / Crypto</span></article><article><small>Activos en universo</small><strong>22</strong><span>Lista inicial configurable</span></article><article><small>Horizontes</small><strong>03</strong><span>Swing / Mediano / Largo</span></article><article><small>Saldo simulado</small><strong>{account?Number(account.cash_ledger).toLocaleString("es-MX",{maximumFractionDigits:0}):"—"}</strong><span>{account?.account_currency||"MXN"} · ledger</span></article></div>
+   <section className="panel">
+    <div className="paneltop"><div><h2>Opportunity Scanner</h2><p>Ranking cuantitativo con cobertura y factores disponibles</p></div><button onClick={load} disabled={loading}>{loading?"Actualizando…":"Actualizar scanner"}</button></div>
+    <div className="filters"><label>Horizonte<select value={horizon} onChange={e=>setHorizon(e.target.value)}><option value="SWING">Swing trading</option><option value="MEDIUM">Mediano plazo</option><option value="LONG">Largo plazo</option></select></label><label>Mercado<select value={market} onChange={e=>setMarket(e.target.value)}><option value="ALL">Todos</option><option value="US_EQUITY">Acciones USA</option><option value="ETF">ETFs</option><option value="MX_EQUITY">Acciones México</option><option value="CRYPTO">Cripto</option></select></label></div>
+    {notice&&<div className="notice">{notice}</div>}
+    <div className="tablewrap"><table><thead><tr><th>Activo</th><th>Precio</th><th>Variación</th><th>Score</th><th>Cobertura</th><th>Clasificación</th><th>Decisión</th></tr></thead><tbody>
+    {rows.map(x=><tr key={x.symbol}><td><b>{x.symbol}</b><small>{x.name}</small></td><td>{x.price.toFixed(2)} {x.currency}</td><td className={(x.change_pct||0)>=0?"up":"down"}>{x.change_pct==null?"—":x.change_pct.toFixed(2)+"%"}</td><td><b>{x.score.toFixed(1)}</b></td><td>{x.coverage.toFixed(0)}%</td><td>{x.classification}</td><td><span className={x.decision==="REVISAR"?"review":"blocked"}>{x.decision}</span></td></tr>)}
+    {!rows.length&&<tr><td colSpan={7}>{loading?"Consultando proveedor…":"Sin resultados. Verifica conexión y disponibilidad del proveedor."}</td></tr>}
+    </tbody></table></div>
+    {errors.length>0&&<details><summary>{errors.length} símbolos sin datos</summary>{errors.map(x=><p key={x.symbol}>{x.symbol}: {x.error}</p>)}</details>}
+   </section>
+   <div className="twocol">
+    <section className="panel"><h2>Paper Trading</h2><p>Orden simulada al último precio validado por el backend.</p>
+     <label>Símbolo<input value={symbol} onChange={e=>setSymbol(e.target.value.toUpperCase())}/></label>
+     <div className="filters"><label>Operación<select value={side} onChange={e=>setSide(e.target.value)}><option>BUY</option><option>SELL</option></select></label><label>Cantidad<input type="number" min="0.000001" step="any" value={qty} onChange={e=>setQty(e.target.value)}/></label></div>
+     <button onClick={order} disabled={!paperEnabled}>Enviar orden simulada</button>
+     {!paperEnabled&&<p className="sub">Escritura deshabilitada en la demo pública hasta conectar autenticación y portafolios individuales.</p>}
+    </section>
+    <section className="panel"><h2>Posiciones simuladas</h2>{account?.positions?.length?account.positions.map((p:any)=><div className="position" key={p.symbol}><b>{p.symbol}</b><span>{p.quantity} unidades</span><span>Costo medio {p.average_cost.toFixed(2)} {p.currency}</span></div>):<p>Sin posiciones abiertas.</p>}
+     <p className="sub">Órdenes registradas: {account?.orders?.length??0}</p>
+    </section>
+   </div>
+   <footer>TORO BRAVO · Research, Risk & Simulated Execution · No constituye asesoría financiera.</footer>
+  </section>
+ </main>
+}

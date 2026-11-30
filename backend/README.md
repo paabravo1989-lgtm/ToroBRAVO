@@ -1,41 +1,35 @@
-# Backend
+# Backend — FastAPI
 
-FastAPI service for public cryptocurrency market data and transparent technical analysis.
-
-## Requirements
-
-- Python 3.11 or newer
-- Network access to Binance public market-data endpoints
+FastAPI service for TORO BRAVO 1.0.0. Supports a curated market universe covering US equities, ETFs, Mexican equities and cryptoassets.
 
 ## Run locally
 
-From the repository root:
+From repository root:
 
-```bash
-python -m venv .venv
+```powershell
+cd backend
+py -3.12 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn app.main:app --reload --port 8000
 ```
-
-Activate the environment, then:
-
-```bash
-python -m pip install -r backend/requirements.txt
-uvicorn app.main:app --app-dir backend --reload --host 127.0.0.1 --port 8000
-```
-
-Health check: http://127.0.0.1:8000/health
 
 Interactive API docs: http://127.0.0.1:8000/docs
 
 ## Endpoints
 
-- GET /health
-- GET /api/v1/market/ohlcv?symbol=BTC%2FUSDT&timeframe=4h&limit=300
-- GET /api/v1/analysis?symbol=BTC%2FUSDT&timeframe=4h&limit=300
+- `GET /health`
+- `GET /universe`
+- `GET /market/quote/{symbol}`
+- `GET /scan?horizon=MEDIUM&asset_class=US_EQUITY`
+- `GET /paper/account`
+- `POST /paper/account/capital`
+- `POST /paper/orders`
 
-The analysis endpoint requires at least 220 candles for EMA(200) plus warm-up.
+Market snapshots use Yahoo Finance via yfinance. Availability, delay and symbol coverage are provider-dependent. The API returns per-symbol errors from scanner runs rather than substituting fabricated prices.
 
-## Notes
+## Paper trading
 
-- This initial API uses public Binance market data through CCXT and does not require API keys.
-- The initial score is a transparent heuristic, not a probability or prediction.
-- No real order placement or exchange trading credentials are used.
+SQLite is used for local development. The ledger is a single local account and is not a secure multi-user cloud portfolio. On Render Free, local filesystem data is ephemeral. Public paper-trading writes are therefore disabled by setting `PAPER_TRADING_ENABLED=false`; local runs default to enabled.
+
+Before enabling public paper trading, integrate authenticated per-user accounts, durable persistence and authorization.
