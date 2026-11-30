@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 import requests
+import yfinance
 from fastapi.testclient import TestClient
 
 from app import crypto_market, main, market_data, market_timeouts
@@ -98,29 +99,16 @@ def test_yahoo_client_timeout_finishes_worker_and_next_scan_recovers(monkeypatch
         return SimpleNamespace(status_code=200, url=url, headers={}, text="{}")
 
     monkeypatch.setattr(requests.Session, "request", simulated_request)
+    monkeypatch.setattr(yfinance, "Ticker", FakeYahooTicker)
     monkeypatch.setattr(market_data, "YAHOO_REQUEST_TIMEOUT_SECONDS", 0.015)
     monkeypatch.setattr(market_data, "MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS", 0.05)
     monkeypatch.setattr(market_data, "_FETCH_RETRY_ATTEMPTS", 2)
     monkeypatch.setattr(market_data, "_FETCH_RETRY_BASE_SECONDS", 0.0)
     monkeypatch.setattr(market_data, "_CACHE_TTL_SECONDS", 0.0)
-    monkeypatch.setattr(FakeYahooTicker, "history", FakeYahooTicker.history)
-    monkeypatch.setattr(FakeYahooTicker, "get_info", FakeYahooTicker.get_info)
     monkeypatch.setattr(main, "SCAN_ASSET_TIMEOUT_SECONDS", 0.5)
     monkeypatch.setattr(main, "_GLOBAL_SCAN_SEMAPHORE", threading.BoundedSemaphore(1))
-    monkeypatch.setattr(market_data, "_fetch_snapshot_uncached", lambda symbol: market_data._fetch_yahoo_data(
-        SimpleNamespace(Ticker=FakeYahooTicker), symbol
-    ))
-
-    # Replace the internal snapshot function with a validated snapshot only
-    # after the first client timeout has been exercised.
-    def timed_snapshot(symbol):
-        history, _info = market_data._fetch_yahoo_data(SimpleNamespace(Ticker=FakeYahooTicker), symbol)
-        if history.empty:
-            raise RuntimeError("Yahoo returned no history")
-        return _snapshot(symbol)
-
-    # First route goes through the real market_data.fetch_snapshot retry wrapper.
-    # The temporary fake returns a dataframe only if the bounded requests succeed.
+    # The route uses the real fetch_snapshot and _fetch_snapshot_uncached.
+    # Only the yfinance transport and Ticker are simulated.
     client = TestClient(main.app)
     started = time.perf_counter()
     failed = client.get("/scan?symbols=AAPL")
@@ -134,7 +122,6 @@ def test_yahoo_client_timeout_finishes_worker_and_next_scan_recovers(monkeypatch
     assert counters["orphaned_queries"] == 0
 
     fail["enabled"] = False
-    monkeypatch.setattr(market_data, "_fetch_snapshot_uncached", timed_snapshot)
     recovered = client.get("/scan?symbols=AAPL")
 
     assert recovered.status_code == 200
