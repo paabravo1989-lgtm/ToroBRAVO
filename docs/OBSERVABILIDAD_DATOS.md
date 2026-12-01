@@ -165,3 +165,92 @@ No se añadió Testing Library, Jest, Vitest ni jsdom. La prueba usa el `node:te
 - Valores Bearer y asignaciones de claves/tokens/secretos.
 
 Las rutas directas de warning de yfinance y del fallback cripto también sanitizan el texto de excepción. La prueba verifica que los valores secretos no aparecen en la línea JSON ni en el snapshot de health; valida además que el evento mantiene solo el esquema de campos permitido. La sanitización es una defensa adicional: no se deben introducir credenciales privadas en integraciones públicas de mercado.
+
+## Bloque A2 — timeouts de cliente y consultas huérfanas
+
+Fecha de implementación: 30 de noviembre de 2026.  
+Rama: `feature/bloque-a2-timeouts-clientes`.
+
+### Versiones comprobadas
+
+Las últimas ejecuciones de GitHub Actions sobre este repositorio instalaron:
+- **yfinance 1.7.0**
+- **CCXT 4.5.95**
+
+La restricción de `requirements.txt` sigue siendo por rango (`yfinance>=0.2.54`, `ccxt>=4.4,<5`); por tanto las versiones instaladas deben comprobarse de nuevo en cada build de producción/CI.
+
+En el código fuente etiquetado de yfinance 1.7.0:
+- `Ticker.history(..., timeout=...)` acepta el parámetro exacto `timeout`, en **segundos**.
+- `yfinance.download(..., timeout=...)` también acepta `timeout`, en **segundos**. El scanner actual usa `Ticker.history`; no llama a `yf.download`.
+- `Ticker.get_info()` no declara parámetro `timeout`. Su ruta interna puede usar los defaults de la capa de datos. Para no dejar esa llamada fuera del control, se inyecta una `requests.Session` compatible con yfinance 1.7.0. La sesión limita cada request y comparte un deadline de pared para todo el snapshot: timezone, histórico y consulta de fundamentales.
+
+En el código fuente etiquetado de CCXT 4.5.95:
+- `Exchange.timeout` está en **milisegundos**.
+- `enableRateLimit=True` mantiene activo el throttler integrado.
+- `fetch2()` ejecuta `throttle()` antes de llamar a `fetch()`. Por eso la aplicación envuelve `exchange.fetch` y recalcula el timeout restante después del throttle, inmediatamente antes de la petición HTTP.
+
+Fuentes de código consultadas:
+- yfinance 1.7.0: https://github.com/ranaroussi/yfinance/tree/1.7.0 (base.py, scrapers/history.py, scrapers/quote.py, data.py, multi.py).
+- CCXT 4.5.95: https://github.com/ccxt/ccxt/tree/v4.5.95 (base/exchange.py y clases Binance, OKX, Bybit).
+- Documentación CCXT sobre timeout/rate limiter: https://github.com/ccxt/ccxt/wiki/Manual
+
+### Valores configurados
+
+| Variable | Default / Render | Significado |
+|---|---:|---|
+| `YAHOO_REQUEST_TIMEOUT_SECONDS` | 4 s | Timeout pasado a `Ticker.history(timeout=...)` y máximo por request de la sesión Yahoo. |
+| `MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS` | 5.75 s | Deadline compartido de todo el intento de snapshot Yahoo o de toda la cadena CCXT Binance → OKX → Bybit. |
+| `CCXT_REQUEST_TIMEOUT_MS` | 2500 ms | Timeout por petición REST de Binance, OKX y Bybit; se reduce dinámicamente si queda menos presupuesto. |
+| `MARKET_FETCH_RETRY_ATTEMPTS` | 2 | Intentos totales de snapshot (inicial + un reintento). |
+| `MARKET_FETCH_RETRY_BASE_SECONDS` | 0.35 s | Backoff exponencial con jitter máximo 1.2. |
+| `MARKET_ORPHAN_DEGRADED_THRESHOLD` | 0 | Degradar cuando las consultas huérfanas sean estrictamente mayores que este valor. |
+| `SCAN_ASSET_TIMEOUT_SECONDS` | 15 s | Timeout exterior de espera del activo en Opportunity Scanner. |
+
+Los valores están en `.env.example` y en el Blueprint de Render. No se agregaron dependencias.
+
+### Peor caso frente al límite de 15 s por activo
+
+Cada intento completo de cliente tiene un deadline de **5.75 s**. Para CCXT se reserva además un margen conservador de **0.5 s por intento** para el último sleep del rate limiter que pudiera comenzar justo antes del deadline. El máximo observado entre las definiciones de CCXT 4.5.95 para estos exchanges es Binance 50 ms, OKX 110 ms y Bybit 20 ms.
+
+Con dos intentos y backoff máximo de 0.42 s:
+
+`2 × (5.75 + 0.5) + 0.42 = 12.92 s`
+
+El presupuesto calculado es **12.92 s**, por debajo del timeout exterior de **15 s**, con **2.08 s** de margen. La API calcula el peor caso en el arranque; si los valores configurados hacen que el presupuesto sea igual o mayor al timeout del scanner, falla al iniciar en lugar de aceptar una configuración que pueda producir hilos huérfanos por diseño.
+
+Para Yahoo el deadline compartido cubre history y get_info (incluyendo las llamadas internas de timezone/cookie). Para cripto, un único deadline cubre el fallback completo; no se reinicia al pasar de Binance a OKX o Bybit. En CCXT el timeout dinámico se aplica después de `throttle()`, justo antes de la petición.
+
+**Límite de semántica de red:** los timeouts de requests/CCXT detienen solicitudes que no reciben respuesta dentro de sus límites de conexión/lectura. Como en cualquier cliente HTTP síncrono basado en timeout de lectura por inactividad, un servidor patológico que mantenga el socket activo enviando datos lentamente puede prolongar la lectura; el deadline compartido impide iniciar nuevas peticiones después de su vencimiento, pero no es un mecanismo del sistema operativo para matar un hilo. El contador de huérfanos sigue siendo la salvaguarda observable para cualquier caso que sobreviva al presupuesto.
+
+### Contadores de consultas
+
+`GET /health/market` ahora incluye:
+- `in_flight_queries`: workers del **Opportunity Scanner** que ya adquirieron una plaza de concurrencia y están ejecutando `fetch_snapshot()` en `asyncio.to_thread`.
+- `orphaned_queries`: workers del **Opportunity Scanner** cuyo scanner ya agotó su espera, pero que continúan ejecutándose.
+- `orphan_degraded_threshold`: umbral configurable.
+- `degraded_by_orphans` y `reason`/`message` cuando se supera el umbral.
+
+El valor predeterminado es 0; un contador de huérfanos mayor que cero fuerza el estado global del mercado a `DEGRADADO`. Cuando termina el worker, ambos contadores se actualizan y el estado deja de degradarse por esa causa, siempre que no haya otros fallos.
+
+### Eventos estructurados nuevos
+
+- `market_query_started`: el worker inició consulta, después de adquirir la plaza global.
+- `market_query_orphaned`: el scanner agotó su espera y el worker seguía ejecutándose.
+- `market_query_orphan_recovered`: el worker huérfano terminó y liberó la plaza.
+- `market_query_finished`: el worker terminó dentro de su espera normal.
+- `market_provider_result`: ahora incluye también `in_flight_queries` y `orphaned_queries`.
+
+Todos incluyen identificador de consulta, proveedor, símbolo y contadores en el instante del evento. El alcance de estos contadores es el scanner que usa `asyncio.to_thread`; no cuentan llamadas bloqueantes realizadas directamente por otros endpoints (por ejemplo, consultas cripto fuera de `/scan`) ni tareas que aún esperan una plaza del semáforo global.
+
+### Pruebas agregadas
+
+La nueva suite `backend/tests/test_market_client_timeouts.py` simula, sin tocar los proveedores reales:
+- yfinance history con parámetro `timeout` correcto y get_info bajo la misma sesión limitada;
+- socket Yahoo que excede el timeout del cliente: el scanner responde, el worker termina, los contadores vuelven a cero y un escaneo posterior recupera;
+- configuración de timeout en milisegundos y rate limiter activo en Binance, OKX y Bybit;
+- recalculo del timeout CCXT restante inmediatamente antes del request y vencimiento de la cadena completa;
+- degradación por superar el umbral de huérfanos y recuperación al terminar los workers;
+- worker deliberadamente bloqueado después del timeout exterior para probar visibilidad del huérfano real;
+- cálculo de presupuesto de reintentos por debajo de 15 s.
+
+Estas son pruebas automatizadas con transporte/proveedores simulados; no sustituyen una validación de los sockets reales de Yahoo, Binance, OKX o Bybit desde Render.

@@ -25,7 +25,8 @@ def test_binance_is_explicit_first_provider_and_public_only(monkeypatch):
     assert exchange.apiKey is None
     assert exchange.secret is None
     assert captured["enableRateLimit"] is True
-    assert captured["timeout"] == 15_000
+    assert captured["timeout"] == crypto_market.CCXT_REQUEST_TIMEOUT_MS
+    assert captured["timeout"] == 2500
     assert captured["options"]["defaultType"] == "spot"
 
 
