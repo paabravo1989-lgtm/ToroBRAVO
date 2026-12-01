@@ -228,6 +228,8 @@ begin
         raise exception 'Currency must be MXN, USD or USDT' using errcode = '22023';
     end if;
 
+    perform public.paper_get_account_state();
+
     select id into v_account_id
     from public.paper_accounts
     where user_id = v_user_id
@@ -301,6 +303,8 @@ begin
     end if;
 
     -- Serialize all account mutations to prevent concurrent overspending/overselling.
+    perform public.paper_get_account_state();
+
     select id into v_account_id
     from public.paper_accounts
     where user_id = v_user_id
