@@ -20,6 +20,7 @@ from .crypto_validation import run_crypto_walk_forward
 from .crypto_strategy import analyze_crypto_frames
 from .market_observability import market_health, record_provider_event, query_tracker
 from .market_timeouts import worst_case_snapshot_client_budget_seconds
+from .build_info import BUILD_DATE
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
  description="Investment research and simulated paper trading. No live broker execution.")
@@ -44,6 +45,7 @@ def _api_health() -> dict:
         "status": "OK",
         "checked_at": datetime.now(timezone.utc).isoformat(),
         "version": "1.0.0",
+        "build": {"commit": os.getenv("RENDER_GIT_COMMIT", "unknown")[:7], "built_at": BUILD_DATE},
         "mode": "paper_only",
         "real_execution": False,
         "paper_trading_enabled": paper_writes_enabled(),

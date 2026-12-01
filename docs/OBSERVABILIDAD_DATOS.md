@@ -254,3 +254,25 @@ La nueva suite `backend/tests/test_market_client_timeouts.py` simula, sin tocar 
 - cálculo de presupuesto de reintentos por debajo de 15 s.
 
 Estas son pruebas automatizadas con transporte/proveedores simulados; no sustituyen una validación de los sockets reales de Yahoo, Binance, OKX o Bybit desde Render.
+
+
+## Health check de Render y versión de build
+
+### Liveness frente a salud de proveedores
+
+En `backend/app/main.py`, `GET /health/api` devuelve `_api_health()`; `GET /health/market` devuelve `market_health()`; `GET /health` combina los estados. `market_health()` lee el registro de proveedores protegido por lock en `backend/app/market_observability.py` y calcula estados a partir de eventos y timestamps en memoria. No ejecuta solicitudes a Yahoo, Binance, OKX ni Bybit.
+
+Los handlers no cambian el status HTTP según el estado del mercado: FastAPI devuelve HTTP 200 si terminan normalmente. Por eso se conserva `healthCheckPath: /health`; cambiar a `/health/api` no es necesario para aislar el liveness bajo el comportamiento actual. Si `/health` empieza a consultar proveedores o devuelve HTTP no-2xx por el estado de mercado, Render deberá usar `/health/api`.
+
+### Identificador de build
+
+- Render proporciona `RENDER_GIT_COMMIT` durante build y runtime; no se ejecuta `git` para obtener el hash.
+- El Static Site exporta `NEXT_PUBLIC_RENDER_GIT_COMMIT` y `NEXT_PUBLIC_BUILD_DATE` durante el build; Next.js los incorpora al bundle estático.
+- El Web Service API obtiene el hash de `RENDER_GIT_COMMIT` en runtime. El build genera `app/build_info.py` con fecha UTC.
+- `/health/api` expone `build.commit` y `build.built_at`; el pie del dashboard muestra ambas versiones y avisa discretamente si los hashes difieren.
+
+Un cambio de commit o fecha requiere reconstruir/publicar el Static Site para actualizar los valores `NEXT_PUBLIC_*` visibles en el navegador.
+
+### Frontend heredado
+
+`frontend/index.html`, `frontend/app.js` y `frontend/config.js` no son importados por `frontend/app/page.tsx` ni por el layout del App Router. El Blueprint ejecuta `next build` y publica `frontend/out`; esos tres archivos de raíz no forman parte de la ruta normal de publicación. Se mantienen intactos. Se recomienda decidir por separado si se archivan en `frontend/legacy/` o se eliminan después de confirmar que no hay consumidores externos.

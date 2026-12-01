@@ -2,6 +2,8 @@
 import {useEffect,useState} from "react";
 import {parseScannerFailure,ScannerErrorList} from "../lib/scanner-errors.cjs";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
+const FRONTEND_BUILD_COMMIT=(process.env.NEXT_PUBLIC_RENDER_GIT_COMMIT||"unknown").slice(0,7);
+const FRONTEND_BUILD_DATE=process.env.NEXT_PUBLIC_BUILD_DATE||"unknown";
 const configuredHealthWindow=Number(process.env.NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS??"90000");
 const HEALTH_STARTUP_TIMEOUT_MS=Number.isFinite(configuredHealthWindow)&&configuredHealthWindow>0?configuredHealthWindow:90000;
 const HEALTH_RETRY_INTERVAL_MS=3000;
@@ -18,7 +20,7 @@ type CryptoValidation={
 type CryptoSignal={symbol:string;market_pair:string;signal:"LONG"|"SHORT"|"WAIT";signal_quality:number;conditions_passed:number;conditions_total:number;entry_price?:number;stop_loss?:number;take_profit_1?:number;take_profit_2?:number;position_units?:number;notional_value?:number;estimated_risk?:number;risk_budget?:number;provider:string;currency:string;market_timestamp:string;daily_bias:string;four_hour_bias:string;entry_checks:Record<string,boolean>;reasons:string[];blockers:string[];note:string;exit_plan:string[]};
 export default function Home(){
  const [rows,setRows]=useState<Row[]>([]),[errors,setErrors]=useState<any[]>([]),[loading,setLoading]=useState(false);
- const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("DEGRADADO"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[providerHealth,setProviderHealth]=useState<Record<string,any>>({}),[paperEnabled,setPaperEnabled]=useState(false);
+ const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("DEGRADADO"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[providerHealth,setProviderHealth]=useState<Record<string,any>>({}),[paperEnabled,setPaperEnabled]=useState(false),[apiBuild,setApiBuild]=useState<{commit:string;built_at:string}|null>(null);
  const [scannerStatus,setScannerStatus]=useState("INICIANDO"),[scannerMessage,setScannerMessage]=useState("Preparando consulta de mercado…"),[lastDataTimestamp,setLastDataTimestamp]=useState<string|null>(null),[accountError,setAccountError]=useState("");
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
  const [cryptoSymbol,setCryptoSymbol]=useState("BTC-USD"),[cryptoCapital,setCryptoCapital]=useState("10000"),[cryptoRisk,setCryptoRisk]=useState("1");
@@ -50,6 +52,7 @@ export default function Home(){
     if(!response.ok)throw new Error(`Health respondió HTTP ${response.status}.`);
     const apiStatus=data.api?.status||"OK";
     const market=data.market?.status||"DEGRADADO";
+    setApiBuild(data.api?.build||null);
     setHealth(apiStatus==="OK"?"OK":"CAIDO");
     setMarketStatus(market);
     setProviderHealth(data.market?.providers||{});
@@ -307,7 +310,11 @@ export default function Home(){
      <p className="sub">Órdenes registradas: {account?.orders?.length??0}</p>
     </section>
    </div>
-   <footer>TORO BRAVO · Research, Risk & Simulated Execution · No constituye asesoría financiera.</footer>
+   <footer>
+    TORO BRAVO · Research, Risk & Simulated Execution · No constituye asesoría financiera.
+    <span style={{display:"block",marginTop:6,fontSize:11,opacity:.65}}>Frontend {FRONTEND_BUILD_COMMIT} · Build {FRONTEND_BUILD_DATE} · API {(apiBuild?.commit||"unknown").slice(0,7)} · Build {apiBuild?.built_at||"unknown"}</span>
+    {FRONTEND_BUILD_COMMIT!=="unknown"&&apiBuild?.commit&&apiBuild.commit!=="unknown"&&FRONTEND_BUILD_COMMIT!==apiBuild.commit&&<span role="status" style={{display:"block",marginTop:4,fontSize:11,opacity:.8}}>Aviso: frontend y API corresponden a commits distintos.</span>}
+   </footer>
   </section>
  </main>
 }

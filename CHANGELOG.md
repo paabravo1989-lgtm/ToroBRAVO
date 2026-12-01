@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased — Identificación de build y health check
+
+### Añadido
+- Hash corto del commit y fecha UTC de build en el pie del dashboard y en `/health/api`.
+- Aviso discreto cuando los commits publicados del frontend y del API no coinciden.
+- Build metadata del backend generado durante el build; el hash se toma de `RENDER_GIT_COMMIT`, sin ejecutar Git.
+
+### Observabilidad / despliegue
+- Se conserva `healthCheckPath: /health`: la ruta lee únicamente el registro de observabilidad en memoria, no llama a proveedores y responde HTTP 200 mientras el handler termina normalmente, incluso si el mercado está `DEGRADADO` o `CAIDO`. `/health/api` queda disponible como liveness independiente.
+- `frontend/index.html`, `frontend/app.js` y `frontend/config.js` son entradas heredadas no importadas por el App Router ni publicadas por el build estático Next.js (`out`). Se documentan para una decisión posterior; no se movieron ni eliminaron.
+
+
 Los cambios se registran por bloque funcional. Las fechas siguen el calendario UTC del repositorio.
 
 ## Unreleased — Bloque A: fiabilidad de datos
