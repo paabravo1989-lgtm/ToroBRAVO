@@ -16,6 +16,10 @@ Verifica en Table Editor que aparezcan:
 - `paper_funding_events`
 - `paper_orders`
 
+
+
+Cuando `PAPER_TRADING_ENABLED=true` y existen las tres variables del backend, el middleware exige sesión válida y el UUID allowlisted para `/universe`, `/market/quote`, `/scan` y las rutas `/crypto/*`. Se mantienen públicas solo las rutas de liveness/health y el catálogo no sensible `/market/providers`; las rutas `/paper/*` aplican su propio control de sesión y RLS. Así la API de investigación queda privada al activar el ledger.
+
 ## 2. Crear el único usuario privado
 
 En Supabase Dashboard > Authentication > Users, crea manualmente el único usuario que podrá iniciar sesión. No habilites registro público.
