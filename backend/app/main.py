@@ -7,6 +7,7 @@ from datetime import datetime, timezone, timedelta
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .models import AssetClass, Horizon, PaperOrderIn
@@ -20,6 +21,7 @@ from .crypto_strategy import analyze_crypto_frames
 from .market_observability import market_health, record_provider_event, query_tracker
 from .market_timeouts import worst_case_snapshot_client_budget_seconds
 from .build_info import BUILD_DATE
+from .paper_store import PaperStoreError, verify_access_token
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
  description="Investment research and simulated paper trading. No live broker execution.")
@@ -32,6 +34,36 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def enforce_private_dashboard_api(request, call_next):
+    """When private paper mode is enabled, protect market/research APIs too.
+
+    Render liveness and provider configuration stay public for health checks.
+    Paper endpoints perform their own auth; OPTIONS is left to CORS middleware.
+    """
+    public_paths = {"/health", "/health/api", "/health/market", "/market/providers"}
+    path = request.url.path
+    if (
+        not paper_writes_enabled()
+        or request.method == "OPTIONS"
+        or path in public_paths
+        or path.startswith("/paper/")
+    ):
+        return await call_next(request)
+
+    authorization = request.headers.get("authorization", "")
+    if not authorization.startswith("Bearer ") or not authorization[7:].strip():
+        return JSONResponse(
+            {"detail": "Inicia sesión para acceder a TORO BRAVO privado."},
+            status_code=401,
+        )
+    try:
+        verify_access_token(authorization[7:].strip())
+    except PaperStoreError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status_code)
+    return await call_next(request)
 
 
 def paper_writes_enabled() -> bool:
