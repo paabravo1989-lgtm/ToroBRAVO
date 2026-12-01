@@ -134,7 +134,7 @@ export default function Home(){
   if(!Number.isFinite(risk)||risk<0.1||risk>2){setCryptoError("El riesgo debe estar entre 0.1% y 2.0%.");setCryptoLoading(false);return;}
   try{
    const query=new URLSearchParams({capital:String(capital),risk_pct:String(risk)});
-   const response=await fetch(`${API}/crypto/signal/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`);
+   const response=await fetch(`${API}/crypto/signal/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`,{headers:apiHeaders()});
    const data=await response.json();if(!response.ok)throw new Error(data.detail||"No fue posible calcular la señal");
    setCryptoResult(data);
   }catch(e:any){setCryptoError(e.message||"No fue posible obtener la señal");}
@@ -149,7 +149,7 @@ export default function Home(){
   if(!Number.isFinite(slippage)||slippage<0||slippage>100){setBacktestError("El slippage debe estar entre 0 y 100 puntos base.");setBacktestLoading(false);return;}
   try{
    const query=new URLSearchParams({days:backtestDays,capital:String(capital),risk_pct:String(risk),fee_pct:String(fee),slippage_bps:String(slippage)});
-   const response=await fetch(`${API}/crypto/backtest/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`);
+   const response=await fetch(`${API}/crypto/backtest/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`,{headers:apiHeaders()});
    const data=await response.json();if(!response.ok)throw new Error(data.detail||"No fue posible completar el backtest");
    setBacktestResult(data);
   }catch(e:any){setBacktestError(e.message||"Error ejecutando el backtest");}
@@ -166,7 +166,7 @@ export default function Home(){
   if(totalDays<initialDays+testDays){setValidationError("El periodo total debe cubrir la ventana inicial y al menos una ventana de prueba.");setValidationLoading(false);return;}
   try{
    const query=new URLSearchParams({days:String(totalDays),initial_window_days:String(initialDays),test_window_days:String(testDays),capital:String(capital),risk_pct:String(risk),fee_pct:String(fee),slippage_bps:String(slippage),simulations:"1000",block_size:"3"});
-   const response=await fetch(`${API}/crypto/validation/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`);
+   const response=await fetch(`${API}/crypto/validation/${encodeURIComponent(cryptoSymbol)}?${query.toString()}`,{headers:apiHeaders()});
    const data=await response.json();if(!response.ok)throw new Error(data.detail||"No fue posible completar la validación");
    setValidationResult(data);
   }catch(e:any){setValidationError(e.message||"Error ejecutando walk-forward y Monte Carlo");}
@@ -176,10 +176,10 @@ export default function Home(){
   if(!paperEnabled){setNotice("Paper trading está deshabilitado en la demo pública. Ejecuta localmente o espera la integración de cuentas seguras.");return;}
   setNotice("Validando precio y riesgo...");
   try{
-   const r=await fetch(API+"/paper/orders",{method:"POST",headers:apiHeaders({"Content-Type":"application/json"}),body:JSON.stringify({symbol,side,quantity:Number(qty),reference_price:1,currency:"USD",note:"Orden paper desde dashboard"})});
+   const r=await fetch(API+"/paper/orders",{method:"POST",headers:apiHeaders({"Content-Type":"application/json"}),body:JSON.stringify({symbol,side,quantity:Number(qty),note:"Orden paper desde dashboard"})});
    const d=await r.json();if(!r.ok)throw new Error(d.detail||"Orden rechazada");
-   setNotice(`Orden simulada ${d.side} ${d.quantity} ${d.symbol} a ${d.reference_price} ${d.currency}`);
-   await load();
+   await refreshAccount();
+   setNotice(`Orden simulada ${d.order.side} ${d.order.quantity} ${d.order.symbol} a ${d.order.reference_price} ${d.order.currency}`);
   }catch(e:any){setNotice(e.message)}
  }
  async function addCapital(){
