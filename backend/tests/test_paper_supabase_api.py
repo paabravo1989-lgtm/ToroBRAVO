@@ -127,3 +127,25 @@ def test_paper_order_rejects_stale_market_data(client, monkeypatch):
     )
     assert response.status_code == 422
     assert "desactualizada" in response.json()["detail"]
+
+
+def test_private_mode_protects_research_api_but_keeps_render_health_public(client, monkeypatch):
+    monkeypatch.setenv("PAPER_TRADING_ENABLED", "true")
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("PAPER_ALLOWED_USER_ID", "owner-user-id")
+    monkeypatch.setattr(
+        main,
+        "verify_access_token",
+        lambda _token: PaperPrincipal("owner-user-id", "valid-access-token"),
+    )
+
+    assert client.get("/health/api").status_code == 200
+    assert client.get("/universe").status_code == 401
+
+    private_response = client.get(
+        "/universe",
+        headers={"Authorization": "Bearer valid-access-token"},
+    )
+    assert private_response.status_code == 200
+    assert private_response.json()["count"] == 22
