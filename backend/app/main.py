@@ -18,7 +18,8 @@ from .crypto_market import fetch_crypto_frames, fetch_crypto_history, crypto_pro
 from .crypto_backtesting import BacktestConfig, run_crypto_backtest
 from .crypto_validation import run_crypto_walk_forward
 from .crypto_strategy import analyze_crypto_frames
-from .market_observability import market_health, record_provider_event
+from .market_observability import market_health, record_provider_event, query_tracker
+from .market_timeouts import worst_case_snapshot_client_budget_seconds
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
  description="Investment research and simulated paper trading. No live broker execution.")
@@ -103,6 +104,13 @@ def quote(symbol:str):
 SCAN_MAX_CONCURRENCY = max(1, int(os.getenv("SCAN_MAX_CONCURRENCY", "6")))
 SCAN_ASSET_TIMEOUT_SECONDS = max(1.0, float(os.getenv("SCAN_ASSET_TIMEOUT_SECONDS", "15")))
 _GLOBAL_SCAN_SEMAPHORE = threading.BoundedSemaphore(SCAN_MAX_CONCURRENCY)
+CLIENT_SNAPSHOT_WORST_CASE_SECONDS = worst_case_snapshot_client_budget_seconds()
+if CLIENT_SNAPSHOT_WORST_CASE_SECONDS >= SCAN_ASSET_TIMEOUT_SECONDS:
+    raise RuntimeError(
+        "El presupuesto de timeouts de cliente/reintentos "
+        f"({CLIENT_SNAPSHOT_WORST_CASE_SECONDS:.2f}s) debe ser menor que "
+        f"SCAN_ASSET_TIMEOUT_SECONDS ({SCAN_ASSET_TIMEOUT_SECONDS:.2f}s)."
+    )
 
 
 def _http_status_from_error(exc: Exception) -> int | None:
@@ -135,18 +143,20 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
         async with semaphore:
             started = time.perf_counter()
             provider_hint = "Binance" if inst.asset_class == AssetClass.CRYPTO else "Yahoo Finance"
+            query_handle = query_tracker.create(provider_hint, inst.symbol)
             try:
                 def fetch_limited():
-                    # The global semaphore is held by the worker thread until the
-                    # blocking provider call really finishes, even after HTTP timeout.
-                    # A timed-out worker waiting for a slot exits without later
-                    # starting an orphan provider request.
+                    # The semaphore is held until the client-level timeout makes
+                    # the blocking worker finish naturally.
                     acquired = _GLOBAL_SCAN_SEMAPHORE.acquire(timeout=SCAN_ASSET_TIMEOUT_SECONDS)
                     if not acquired:
                         raise TimeoutError("Timeout esperando un cupo de consulta del scanner")
                     try:
+                        if not query_tracker.start(query_handle):
+                            raise TimeoutError("Consulta cancelada antes de iniciar el proveedor")
                         return fetch_snapshot(inst.symbol)
                     finally:
+                        query_tracker.finish(query_handle)
                         _GLOBAL_SCAN_SEMAPHORE.release()
 
                 snapshot = await asyncio.wait_for(
@@ -155,8 +165,12 @@ async def scan(horizon: Horizon = Horizon.MEDIUM, asset_class: AssetClass | None
                 )
                 return score_snapshot(snapshot, horizon), None, snapshot.as_of
             except asyncio.TimeoutError:
+                query_tracker.mark_timeout(query_handle)
                 latency_ms = (time.perf_counter() - started) * 1000
-                message = f"Timeout después de {SCAN_ASSET_TIMEOUT_SECONDS:g} segundos"
+                message = (
+                    f"Timeout de cliente o scanner; presupuesto exterior "
+                    f"{SCAN_ASSET_TIMEOUT_SECONDS:g} segundos"
+                )
                 record_provider_event(
                     provider=provider_hint, symbol=inst.symbol, latency_ms=latency_ms,
                     success=False, error=message,
