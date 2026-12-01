@@ -1,0 +1,36 @@
+# Manual-only provider benchmark. No cron, secrets, or Supabase writes.
+name: Provider benchmark
+
+on:
+  workflow_dispatch:
+    inputs:
+      group:
+        description: "Grupo a medir"
+        type: choice
+        options: [all, stocks, crypto]
+        default: all
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependencias
+        run: pip install yfinance ccxt pandas
+      - name: Ejecutar benchmark
+        run: python benchmark/provider_benchmark.py --group "${{ inputs.group }}" --out benchmark_results.json
+      - name: Guardar resultados
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: benchmark-results
+          path: benchmark_results.json
+          retention-days: 14
