@@ -17,7 +17,7 @@ Se copió el esquema de aplicación desde el proyecto anterior. Las migraciones 
 
 La comprobación origen/destino confirmó igualdad en 67 columnas, 43 restricciones, 17 índices, 4 políticas RLS y 6 funciones de paper trading. Las 7 tablas tienen RLS activado. Las cuatro extensiones instaladas en el origen también están presentes en el destino.
 
-**No había datos de negocio que copiar:** las siete tablas del origen estaban vacías y `auth.users` tenía cero usuarios. Por tanto, el usuario privado aún debe crearse en el proyecto nuevo. El proyecto anterior se conserva intacto como respaldo; no lo elimines hasta terminar la verificación de Render.
+**No había datos de negocio que copiar:** las siete tablas del origen estaban vacías y `auth.users` tenía cero usuarios. Ya se creó la invitación para el único usuario privado; la cuenta sigue pendiente de aceptación/confirmación de correo (`email_confirmed_at` aún es NULL). El claim administrado `app_metadata.paper_trading_enabled=true` ya está asociado a ese usuario. El proyecto anterior se conserva intacto como respaldo; no lo elimines hasta terminar la verificación de Render.
 
 ## 1. Seguridad de la base de datos
 
@@ -38,11 +38,9 @@ La seguridad permanece cerrada mientras `PAPER_TRADING_ENABLED=false`.
 
 ## 2. Crear el único usuario privado
 
-En Supabase Dashboard > Authentication > Users, crea o invita manualmente:
+En Supabase Dashboard > Authentication > Users se envió la invitación para el único usuario privado `paabravo1989@gmail.com`. La invitación está pendiente de aceptación/confirmación. Abre el correo de invitación y completa el acceso antes de probar el magic link del dashboard. No habilites registros públicos. El frontend usa magic link con `shouldCreateUser: false`, por lo que no crea usuarios nuevos.
 
-`paabravo1989@gmail.com`
-
-No habilites registros públicos. El frontend usa magic link con `shouldCreateUser: false`, por lo que no crea usuarios nuevos.
+El UUID ya quedó configurado en `PAPER_ALLOWED_USER_ID` como dato administrativo del entorno de Render, no versionado en Git. El claim `app_metadata.paper_trading_enabled=true` ya está aplicado en Supabase. El backend sigue desactivado mediante `PAPER_TRADING_ENABLED=false`.
 
 En Authentication > URL Configuration, permite:
 
