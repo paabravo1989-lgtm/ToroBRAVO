@@ -40,7 +40,7 @@ La seguridad permanece cerrada mientras `PAPER_TRADING_ENABLED=false`.
 
 En Supabase Dashboard > Authentication > Users se envió la invitación para el único usuario privado `paabravo1989@gmail.com`. La invitación está pendiente de aceptación/confirmación. Abre el correo de invitación y completa el acceso antes de probar el magic link del dashboard. No habilites registros públicos. El frontend usa magic link con `shouldCreateUser: false`, por lo que no crea usuarios nuevos.
 
-El UUID ya quedó configurado en `PAPER_ALLOWED_USER_ID` como dato administrativo del entorno de Render, no versionado en Git. El claim `app_metadata.paper_trading_enabled=true` ya está aplicado en Supabase. El backend sigue desactivado mediante `PAPER_TRADING_ENABLED=false`.
+El UUID ya fue identificado y está pendiente de cargarse en `PAPER_ALLOWED_USER_ID` en Render. El claim `app_metadata.paper_trading_enabled=true` ya está aplicado en Supabase. El backend sigue desactivado mediante `PAPER_TRADING_ENABLED=false`.
 
 En Authentication > URL Configuration, permite:
 
