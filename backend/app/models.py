@@ -38,6 +38,7 @@ class MarketSnapshot(BaseModel):
     atr_pct: Optional[float] = Field(default=None, ge=0)
     revenue_growth: Optional[float] = None
     roe: Optional[float] = None
+    roa: Optional[float] = None
     roic: Optional[float] = None
     fcf_yield: Optional[float] = None
     pe: Optional[float] = None
