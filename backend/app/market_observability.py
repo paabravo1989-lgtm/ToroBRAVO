@@ -117,6 +117,7 @@ class ProviderRegistry:
                 "last_latency_ms": None,
                 "success_count": 0,
                 "error_count": 0,
+                "last_upstream_outcome": None,
             })
             item["last_symbol"] = safe_symbol
             item["last_latency_ms"] = round(max(0.0, latency_ms), 2)
@@ -131,11 +132,13 @@ class ProviderRegistry:
                     item["last_success_at"] = as_iso(now)
                     item["last_error"] = None
                     item["last_http_status"] = None
+                    item["last_upstream_outcome"] = "success"
             else:
                 item["error_count"] += 1
                 item["last_error_at"] = as_iso(now)
                 item["last_error"] = safe_error
                 item["last_http_status"] = http_status
+                item["last_upstream_outcome"] = "error"
 
         query_counts = query_tracker.snapshot()
         payload = {
@@ -177,6 +180,7 @@ class ProviderRegistry:
                     "last_latency_ms": None,
                     "success_count": 0,
                     "error_count": 0,
+                    "last_upstream_outcome": None,
                 }
                 continue
 
@@ -187,7 +191,6 @@ class ProviderRegistry:
                     last_valid_dt = datetime.fromisoformat(last_valid)
                 except ValueError:
                     last_valid_dt = None
-            last_success = item.get("last_success_at")
             last_error_at = item.get("last_error_at")
             reason = "DATOS_RECIENTES"
             if last_valid_dt is None:
@@ -197,7 +200,7 @@ class ProviderRegistry:
                 age = max(0.0, (now - last_valid_dt).total_seconds())
                 if age > MAX_AGE_SECONDS[name]:
                     status, reason = "CAIDO", "ULTIMO_DATO_DESACTUALIZADO"
-                elif last_error_at and (not last_success or last_error_at > last_success):
+                elif item.get("last_upstream_outcome") == "error":
                     status, reason = "DEGRADADO", "ERROR_RECIENTE_CON_ULTIMO_DATO_DISPONIBLE"
                 else:
                     status = "OK"
