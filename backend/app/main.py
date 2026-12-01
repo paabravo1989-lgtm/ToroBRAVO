@@ -7,13 +7,13 @@ from datetime import datetime, timezone, timedelta
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from .models import AssetClass, Horizon, PaperOrderIn
 from .universe import UNIVERSE
 from .market_data import fetch_snapshot
 from .scoring import score_snapshot
-from .store import init_db, create_order, account, set_starting_cash
 from .crypto_market import fetch_crypto_frames, fetch_crypto_history, crypto_provider_status
 from .crypto_backtesting import BacktestConfig, run_crypto_backtest
 from .crypto_validation import run_crypto_walk_forward
@@ -21,6 +21,7 @@ from .crypto_strategy import analyze_crypto_frames
 from .market_observability import market_health, record_provider_event, query_tracker
 from .market_timeouts import worst_case_snapshot_client_budget_seconds
 from .build_info import BUILD_DATE
+from .paper_store import PaperStoreError, verify_access_token
 
 app=FastAPI(title="TORO BRAVO API",version="1.0.0",
  description="Investment research and simulated paper trading. No live broker execution.")
@@ -34,11 +35,43 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.on_event("startup")
-def startup(): init_db()
+
+@app.middleware("http")
+async def enforce_private_dashboard_api(request, call_next):
+    """When private paper mode is enabled, protect market/research APIs too.
+
+    Render liveness and provider configuration stay public for health checks.
+    Paper endpoints perform their own auth; OPTIONS is left to CORS middleware.
+    """
+    public_paths = {"/health", "/health/api", "/health/market", "/market/providers"}
+    path = request.url.path
+    if (
+        not paper_writes_enabled()
+        or request.method == "OPTIONS"
+        or path in public_paths
+        or path.startswith("/paper/")
+    ):
+        return await call_next(request)
+
+    authorization = request.headers.get("authorization", "")
+    if not authorization.startswith("Bearer ") or not authorization[7:].strip():
+        return JSONResponse(
+            {"detail": "Inicia sesión para acceder a TORO BRAVO privado."},
+            status_code=401,
+        )
+    try:
+        verify_access_token(authorization[7:].strip())
+    except PaperStoreError as exc:
+        return JSONResponse({"detail": str(exc)}, status_code=exc.status_code)
+    return await call_next(request)
+
 
 def paper_writes_enabled() -> bool:
-    return os.getenv("PAPER_TRADING_ENABLED", "true").lower() == "true"
+    required = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "PAPER_ALLOWED_USER_ID")
+    return (
+        os.getenv("PAPER_TRADING_ENABLED", "false").lower() == "true"
+        and all(os.getenv(key, "").strip() for key in required)
+    )
 
 def _api_health() -> dict:
     return {
@@ -376,28 +409,8 @@ def crypto_validation(
         raise HTTPException(status_code=502, detail=f"Crypto validation unavailable: {type(e).__name__}")
 
 
-@app.get("/paper/account")
-def paper_account(): return account()
 
-class CapitalIn(BaseModel):
-    amount:float=Field(gt=0)
-    currency:str=Field(default="MXN",min_length=3,max_length=3)
-@app.post("/paper/account/capital")
-def paper_capital(data:CapitalIn):
-    if not paper_writes_enabled():
-        raise HTTPException(status_code=403,detail="Paper trading público deshabilitado hasta integrar autenticación y persistencia por usuario")
-    try:return set_starting_cash(data.amount,data.currency)
-    except ValueError as e:raise HTTPException(status_code=409,detail=str(e))
 
-@app.post("/paper/orders")
-def paper_order(order:PaperOrderIn):
-    # Local paper simulation only until authenticated per-user persistence is deployed.
-    if not paper_writes_enabled():
-        raise HTTPException(status_code=403,detail="Paper trading público deshabilitado hasta integrar autenticación y persistencia por usuario")
-    try:
-        snap=fetch_snapshot(order.symbol)
-        if snap.as_of < datetime.now(timezone.utc)-timedelta(days=5):
-            raise ValueError("La última cotización disponible está demasiado desactualizada")
-        return create_order(order.symbol,order.side,order.quantity,snap.price,snap.currency,order.note)
-    except ValueError as e:raise HTTPException(status_code=422,detail=str(e))
-    except Exception as e:raise HTTPException(status_code=502,detail=f"No se pudo validar precio de mercado: {e}")
+# Replace the legacy SQLite paper routes with authenticated Supabase-backed routes.
+from .paper_api import router as private_paper_router
+app.include_router(private_paper_router)
