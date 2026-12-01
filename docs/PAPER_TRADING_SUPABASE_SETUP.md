@@ -1,88 +1,111 @@
-# Habilitar paper trading privado en Render + Supabase
+# TORO BRAVO privado: Supabase + Render
 
-Este bloque añade el código y la migración. **No aplica el DDL en la base compartida ni activa escrituras en Render.** La activación requiere completar el checklist siguiente.
+## Estado de la copia al 1 de diciembre de 2026
 
-## 1. Aplicar la migración
+El destino de TORO BRAVO es el proyecto Supabase:
 
-Después de revisar y aprobar el PR, aplica:
+- Proyecto: `paabravo1989-lgtm's Project`
+- Project ref: `vikmhhkmscebjvonasai`
+- Región: `us-west-2`
+- URL: `https://vikmhhkmscebjvonasai.supabase.co`
 
-`supabase/migrations/20261201120000_paper_trading_single_user.sql`
+Se copió el esquema de aplicación desde el proyecto anterior. Las migraciones del destino son:
 
-en el proyecto Supabase `TORO-BRAVO-INTELLIGENCE` (`uzstsecpbkvjtmuesbvi`). La migración crea el ledger, wallets separados por moneda, eventos de capital y órdenes, con RLS. Los RPC públicos son SECURITY INVOKER y operan con el JWT del usuario. Las escrituras se delegan en helpers SECURITY DEFINER de un esquema privado no expuesto en la Data API; estos helpers verifican auth.uid() y el claim administrado app_metadata.paper_trading_enabled. Las tablas son de solo lectura para el navegador: no se conceden permisos directos de INSERT/UPDATE.
+1. `20261201190003_copy_toro_bravo_core_schema`
+2. `20261201190014_paper_trading_single_user`
+3. `20261201190246_harmonize_service_role_ledger_grants`
 
+La comprobación origen/destino confirmó igualdad en 67 columnas, 43 restricciones, 17 índices, 4 políticas RLS y 6 funciones de paper trading. Las 7 tablas tienen RLS activado. Las cuatro extensiones instaladas en el origen también están presentes en el destino.
 
+**No había datos de negocio que copiar:** las siete tablas del origen estaban vacías y `auth.users` tenía cero usuarios. Por tanto, el usuario privado aún debe crearse en el proyecto nuevo. El proyecto anterior se conserva intacto como respaldo; no lo elimines hasta terminar la verificación de Render.
 
-**Importante:** confirma en Supabase Dashboard > Settings > API > Data API que el esquema `private` no está entre los esquemas expuestos. Mantén `public` como esquema de API. El backend invoca únicamente los RPC de `public`; los helpers de escritura del esquema `private` no deben publicarse directamente.
+## 1. Seguridad de la base de datos
 
-Verifica en Table Editor que aparezcan:
+Las tablas del ledger son:
+
 - `paper_accounts`
 - `paper_cash_balances`
 - `paper_funding_events`
 - `paper_orders`
 
+Las tablas de investigación son `market_snapshots`, `analysis_runs` y `watchlist`.
 
+Los helpers de escritura están en el esquema `private` y son funciones `SECURITY DEFINER` que validan `auth.uid()` y el claim administrado `app_metadata.paper_trading_enabled`. Los RPC públicos usan `SECURITY INVOKER`. Las escrituras directas del navegador están revocadas.
 
-Cuando `PAPER_TRADING_ENABLED=true` y existen las tres variables del backend, el middleware exige sesión válida y el UUID allowlisted para `/universe`, `/market/quote`, `/scan` y las rutas `/crypto/*`. Se mantienen públicas solo las rutas de liveness/health y el catálogo no sensible `/market/providers`; las rutas `/paper/*` aplican su propio control de sesión y RLS. Así la API de investigación queda privada al activar el ledger.
+En Supabase Dashboard > Settings > API > Data API, verifica que `private` no esté incluido en los esquemas expuestos. Mantén `public` como esquema API. No publiques los helpers privados.
+
+La seguridad permanece cerrada mientras `PAPER_TRADING_ENABLED=false`.
 
 ## 2. Crear el único usuario privado
 
-En Supabase Dashboard > Authentication > Users, crea manualmente el único usuario que podrá iniciar sesión. No habilites registro público.
+En Supabase Dashboard > Authentication > Users, crea o invita manualmente:
 
-El frontend usa enlace mágico con `shouldCreateUser: false`, por lo que no crea cuentas nuevas. Configura Authentication > URL Configuration para permitir:
+`paabravo1989@gmail.com`
+
+No habilites registros públicos. El frontend usa magic link con `shouldCreateUser: false`, por lo que no crea usuarios nuevos.
+
+En Authentication > URL Configuration, permite:
+
 - `https://toro-bravo-dashboard.onrender.com`
-- `http://localhost:3000` (solo para desarrollo local, si se requiere)
+- `http://localhost:3000` (solo para desarrollo local)
 
-Copia el UUID de ese usuario. En SQL Editor, activa la autorización administrada por el servidor para ese UUID:
+Copia el UUID del usuario creado. En SQL Editor, activa el claim administrado:
 
 ```sql
 update auth.users
 set raw_app_meta_data =
-  coalesce(raw_app_meta_data, '{}'::jsonb)
-  || '{"paper_trading_enabled": true}'::jsonb
+    coalesce(raw_app_meta_data, '{}'::jsonb)
+    || '{"paper_trading_enabled": true}'::jsonb
 where id = '<UUID_DEL_USUARIO_AUTORIZADO>';
 ```
 
-Comprueba que se actualizó un solo registro. Después cierra sesión y vuelve a entrar para recibir un JWT con el nuevo claim.
+Comprueba que se actualizó exactamente un registro. Después cierra sesión y vuelve a entrar para recibir un JWT con el claim nuevo.
 
-**No uses `user_metadata` para este control.** Ese campo puede ser editado por el propio usuario; las políticas RLS consultan `app_metadata`.
+**No uses `user_metadata` para este control.** Ese campo puede editarlo el usuario; RLS consulta `app_metadata`.
 
-## 3. Configurar Render
+## 3. Configurar Render para el nuevo proyecto
 
-En Render, configura estas variables:
+Configura estas variables en Render. Usa la publishable key del proyecto nuevo, disponible en Supabase > Project Settings > API Keys. Nunca uses una clave `service_role` o `sb_secret_...` en el navegador.
 
 **Web Service `toro-bravo-api`**
-- `SUPABASE_URL` = URL del proyecto Supabase.
-- `SUPABASE_PUBLISHABLE_KEY` = publishable key `sb_publishable_...`.
-- `PAPER_ALLOWED_USER_ID` = UUID del único usuario autorizado.
-- `PAPER_TRADING_ENABLED` = `true`, solo después de completar los pasos anteriores.
+
+- `SUPABASE_URL=https://vikmhhkmscebjvonasai.supabase.co`
+- `SUPABASE_PUBLISHABLE_KEY=<PUBLISHABLE_KEY_DEL_NUEVO_PROYECTO>`
+- `PAPER_ALLOWED_USER_ID=<UUID_DEL_USUARIO_AUTORIZADO>`
+- `PAPER_TRADING_ENABLED=false` hasta superar todas las pruebas de activación
 
 **Static Site `toro-bravo-dashboard`**
-- `NEXT_PUBLIC_SUPABASE_URL` = la misma URL.
-- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` = la misma publishable key.
 
-La publishable key puede estar en el frontend. **Nunca configures `service_role`, `sb_secret_...` ni claves privadas en variables `NEXT_PUBLIC_*` o en el repositorio.** El backend valida el JWT con Supabase Auth y usa el token del propio usuario en PostgREST.
+- `NEXT_PUBLIC_SUPABASE_URL=https://vikmhhkmscebjvonasai.supabase.co`
+- `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=<PUBLISHABLE_KEY_DEL_NUEVO_PROYECTO>`
+
+Guarda las variables y redepliega ambos servicios para incorporar los valores nuevos. No incluyas claves privadas en variables `NEXT_PUBLIC_*` ni en Git.
 
 ## 4. Comportamiento del ledger
 
-- La primera cuenta privada crea una cartera de 100,000 MXN simulados.
-- Se pueden añadir fondos simulados por separado en MXN, USD o USDT.
-- No hay conversión FX automática: cada orden consume saldo de la misma moneda de cotización.
-- La orden usa el precio y moneda que obtiene el backend del proveedor; ignora cualquier precio enviado por el navegador.
-- Se rechazan precios demo, datos con más de cinco días, saldos insuficientes y ventas superiores a la posición disponible.
-- PostgreSQL serializa las operaciones por cuenta y persiste el historial aunque Render reinicie.
+- La primera cuenta autorizada crea 100,000 MXN simulados.
+- Se pueden añadir fondos por separado en MXN, USD o USDT.
+- No hay conversión FX automática: cada orden consume saldo en la moneda de su cotización.
+- La orden utiliza precio, moneda, proveedor y timestamp revalidados por el backend.
+- Se rechazan precios demo, cotizaciones con más de cinco días, saldos insuficientes y ventas superiores a la posición disponible.
+- PostgreSQL conserva saldos e historial aunque Render reinicie.
 
-## 5. Verificación posterior al despliegue
+## 5. Activación y pruebas
+
+Mantén `PAPER_TRADING_ENABLED=false` hasta comprobar todo lo siguiente:
 
 1. Sin sesión, `GET /paper/account` devuelve HTTP 401.
-2. Con un usuario distinto al UUID permitido, el backend devuelve HTTP 403.
-3. Con el usuario autorizado pero sin claim, RLS bloquea la consulta.
-4. Con usuario y claim correctos, `GET /paper/account` devuelve las wallets y el historial.
-5. Añadir capital MXN/USD/USDT aumenta solo esa wallet y crea un evento de fondeo.
-6. Una compra válida reduce saldo e incorpora posición; una venta válida reduce posición y devuelve efectivo.
-7. Una compra sin fondos o una venta en exceso falla sin dejar una operación parcial.
-8. Reinicia o redepliega el backend y confirma que órdenes y saldos siguen en Supabase.
-9. Confirma que `PAPER_TRADING_ENABLED` sigue en `false` hasta que las pruebas 1–8 estén completas.
+2. Un usuario distinto del UUID permitido recibe HTTP 403.
+3. El usuario permitido sin claim no puede consultar el ledger.
+4. El usuario permitido con claim obtiene la cuenta y sus wallets.
+5. Añadir capital MXN/USD/USDT modifica solamente la wallet elegida y registra el evento.
+6. Una compra válida reduce efectivo e incorpora posición.
+7. Una venta válida reduce posición y devuelve efectivo.
+8. Una compra sin fondos o venta excesiva falla sin dejar cambios parciales.
+9. Tras reiniciar o redeplegar Render, saldos y órdenes siguen presentes en Supabase.
 
-## Límites del bloque
+Solo después de superar estas pruebas cambia `PAPER_TRADING_ENABLED=true`.
 
-Esta entrega habilita una única cuenta privada y ledger simulado. No conecta Binance personal, no ejecuta órdenes reales, no realiza conversiones de moneda y no incluye ejecución de comisiones/tasas de bolsa. El motor de mercado conserva su proveedor actual; esta entrega no modifica la política de datos.
+## Límites
+
+Esta entrega habilita una sola cuenta privada y paper trading simulado. No conecta una cuenta personal de Binance, no ejecuta órdenes reales, no convierte monedas y no calcula comisiones o tasas bursátiles. El motor de mercado conserva los proveedores actuales.
