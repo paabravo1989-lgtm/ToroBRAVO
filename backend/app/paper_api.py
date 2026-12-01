@@ -48,7 +48,9 @@ def _principal(authorization: str | None) -> PaperPrincipal:
 
 
 def _enabled() -> None:
-    if os.getenv("PAPER_TRADING_ENABLED", "false").lower() != "true":
+    required = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "PAPER_ALLOWED_USER_ID")
+    configured = all(os.getenv(key, "").strip() for key in required)
+    if os.getenv("PAPER_TRADING_ENABLED", "false").lower() != "true" or not configured:
         raise HTTPException(
             status_code=403,
             detail="Paper trading permanece deshabilitado hasta completar la configuración privada de Render.",
