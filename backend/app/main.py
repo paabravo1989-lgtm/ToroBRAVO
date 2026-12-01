@@ -13,7 +13,6 @@ from .models import AssetClass, Horizon, PaperOrderIn
 from .universe import UNIVERSE
 from .market_data import fetch_snapshot
 from .scoring import score_snapshot
-from .store import init_db, create_order, account, set_starting_cash
 from .crypto_market import fetch_crypto_frames, fetch_crypto_history, crypto_provider_status
 from .crypto_backtesting import BacktestConfig, run_crypto_backtest
 from .crypto_validation import run_crypto_walk_forward
@@ -34,11 +33,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-@app.on_event("startup")
-def startup(): init_db()
 
 def paper_writes_enabled() -> bool:
-    return os.getenv("PAPER_TRADING_ENABLED", "true").lower() == "true"
+    required = ("SUPABASE_URL", "SUPABASE_PUBLISHABLE_KEY", "PAPER_ALLOWED_USER_ID")
+    return (
+        os.getenv("PAPER_TRADING_ENABLED", "false").lower() == "true"
+        and all(os.getenv(key, "").strip() for key in required)
+    )
 
 def _api_health() -> dict:
     return {
@@ -376,28 +377,8 @@ def crypto_validation(
         raise HTTPException(status_code=502, detail=f"Crypto validation unavailable: {type(e).__name__}")
 
 
-@app.get("/paper/account")
-def paper_account(): return account()
 
-class CapitalIn(BaseModel):
-    amount:float=Field(gt=0)
-    currency:str=Field(default="MXN",min_length=3,max_length=3)
-@app.post("/paper/account/capital")
-def paper_capital(data:CapitalIn):
-    if not paper_writes_enabled():
-        raise HTTPException(status_code=403,detail="Paper trading público deshabilitado hasta integrar autenticación y persistencia por usuario")
-    try:return set_starting_cash(data.amount,data.currency)
-    except ValueError as e:raise HTTPException(status_code=409,detail=str(e))
 
-@app.post("/paper/orders")
-def paper_order(order:PaperOrderIn):
-    # Local paper simulation only until authenticated per-user persistence is deployed.
-    if not paper_writes_enabled():
-        raise HTTPException(status_code=403,detail="Paper trading público deshabilitado hasta integrar autenticación y persistencia por usuario")
-    try:
-        snap=fetch_snapshot(order.symbol)
-        if snap.as_of < datetime.now(timezone.utc)-timedelta(days=5):
-            raise ValueError("La última cotización disponible está demasiado desactualizada")
-        return create_order(order.symbol,order.side,order.quantity,snap.price,snap.currency,order.note)
-    except ValueError as e:raise HTTPException(status_code=422,detail=str(e))
-    except Exception as e:raise HTTPException(status_code=502,detail=f"No se pudo validar precio de mercado: {e}")
+# Replace the legacy SQLite paper routes with authenticated Supabase-backed routes.
+from .paper_api import router as private_paper_router
+app.include_router(private_paper_router)
