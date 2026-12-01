@@ -4,7 +4,8 @@ services:
     runtime: python
     plan: free
     rootDir: backend
-    buildCommand: pip install -r requirements.txt
+    buildCommand: >-
+      pip install -r requirements.txt && python -c 'from datetime import datetime, timezone; from pathlib import Path; Path("app/build_info.py").write_text("BUILD_DATE = " + repr(datetime.now(timezone.utc).isoformat()) + chr(10))'
     startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
@@ -35,7 +36,8 @@ services:
     name: toro-bravo-dashboard
     runtime: static
     rootDir: frontend
-    buildCommand: npm install && npm run build
+    buildCommand: >-
+      export NEXT_PUBLIC_RENDER_GIT_COMMIT="$RENDER_GIT_COMMIT" && export NEXT_PUBLIC_BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" && npm install && npm run build
     staticPublishPath: ./out
     envVars:
       - key: NODE_VERSION
