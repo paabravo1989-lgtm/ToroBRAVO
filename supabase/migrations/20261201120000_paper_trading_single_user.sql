@@ -136,7 +136,7 @@ create policy paper_orders_owner_insert on public.paper_orders
     );
 
 revoke all on public.paper_accounts, public.paper_cash_balances,
-    public.paper_funding_events, public.paper_orders from anon;
+    public.paper_funding_events, public.paper_orders from public, anon, authenticated;
 grant select, insert, update on public.paper_accounts to authenticated;
 grant select, insert, update on public.paper_cash_balances to authenticated;
 grant select, insert on public.paper_funding_events to authenticated;
@@ -289,7 +289,7 @@ begin
     if v_symbol = '' or v_symbol is null then
         raise exception 'Symbol is required' using errcode = '22023';
     end if;
-    if v_side not in ('BUY', 'SELL') then
+    if v_side is null or v_side not in ('BUY', 'SELL') then
         raise exception 'Side must be BUY or SELL' using errcode = '22023';
     end if;
     if p_quantity is null or p_quantity <= 0 or p_reference_price is null or p_reference_price <= 0 then
