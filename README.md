@@ -115,3 +115,6 @@ La aplicación web usa Supabase Auth con enlace mágico y no permite registros d
 El nuevo ledger mantiene carteras separadas en MXN, USD y USDT, registra aportaciones simuladas, y ejecuta órdenes en una transacción PostgreSQL que bloquea la cuenta para evitar doble gasto o sobreventa. No convierte divisas automáticamente. La primera cartera inicia con 100,000 MXN virtuales; se pueden agregar saldos separados en USD o USDT.
 
 Antes de habilitarlo, sigue docs/PAPER_TRADING_SUPABASE_SETUP.md. PAPER_TRADING_ENABLED debe permanecer false hasta aplicar la migración, crear el único usuario, activar su claim app_metadata.paper_trading_enabled=true y configurar los UUID/variables de Render. Las escrituras públicas no se habilitan automáticamente al desplegar este cambio.
+
+
+Cuando `PAPER_TRADING_ENABLED=true` y existen las tres variables del backend, el middleware exige sesión válida y el UUID allowlisted para `/universe`, `/market/quote`, `/scan` y las rutas `/crypto/*`. Se mantienen públicas solo las rutas de liveness/health y el catálogo no sensible `/market/providers`; las rutas `/paper/*` aplican su propio control de sesión y RLS. Así la API de investigación queda privada al activar el ledger.
