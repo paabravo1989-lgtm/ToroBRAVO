@@ -2,6 +2,14 @@
 import {useEffect,useState} from "react";
 import {parseScannerFailure,ScannerErrorList} from "../lib/scanner-errors.cjs";
 const API=process.env.NEXT_PUBLIC_API_URL||"http://127.0.0.1:8000";
+function apiHeaders(extra:Record<string,string>={}):Record<string,string>{
+ const headers={...extra};
+ if(typeof window!=="undefined"){
+  const token=window.localStorage.getItem("toro-bravo-access-token");
+  if(token)headers.Authorization=`Bearer ${token}`;
+ }
+ return headers;
+}
 const FRONTEND_BUILD_COMMIT=(process.env.NEXT_PUBLIC_RENDER_GIT_COMMIT||"unknown").slice(0,7);
 const FRONTEND_BUILD_DATE=process.env.NEXT_PUBLIC_BUILD_DATE||"unknown";
 const configuredHealthWindow=Number(process.env.NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS??"90000");
@@ -23,6 +31,7 @@ export default function Home(){
  const [horizon,setHorizon]=useState("MEDIUM"),[market,setMarket]=useState("ALL"),[health,setHealth]=useState("INICIANDO"),[marketStatus,setMarketStatus]=useState("DEGRADADO"),[healthMessage,setHealthMessage]=useState("Servicio iniciando…"),[providerHealth,setProviderHealth]=useState<Record<string,any>>({}),[paperEnabled,setPaperEnabled]=useState(false),[apiBuild,setApiBuild]=useState<{commit:string;built_at:string}|null>(null);
  const [scannerStatus,setScannerStatus]=useState("INICIANDO"),[scannerMessage,setScannerMessage]=useState("Preparando consulta de mercado…"),[lastDataTimestamp,setLastDataTimestamp]=useState<string|null>(null),[accountError,setAccountError]=useState("");
  const [account,setAccount]=useState<any>(null),[symbol,setSymbol]=useState("AAPL"),[qty,setQty]=useState("1"),[side,setSide]=useState("BUY"),[notice,setNotice]=useState("");
+ const [fundAmount,setFundAmount]=useState("10000"),[fundCurrency,setFundCurrency]=useState("MXN");
  const [cryptoSymbol,setCryptoSymbol]=useState("BTC-USD"),[cryptoCapital,setCryptoCapital]=useState("10000"),[cryptoRisk,setCryptoRisk]=useState("1");
  const [cryptoLoading,setCryptoLoading]=useState(false),[cryptoResult,setCryptoResult]=useState<CryptoSignal|null>(null),[cryptoError,setCryptoError]=useState("");
  const [backtestDays,setBacktestDays]=useState("365"),[backtestCapital,setBacktestCapital]=useState("10000"),[backtestRisk,setBacktestRisk]=useState("1"),[backtestFee,setBacktestFee]=useState("0.1"),[backtestSlippage,setBacktestSlippage]=useState("5");
@@ -34,7 +43,7 @@ export default function Home(){
   const controller=new AbortController();
   const timer=window.setTimeout(()=>controller.abort(),timeoutMs);
   try{
-   const response=await fetch(url,{signal:controller.signal});
+   const response=await fetch(url,{signal:controller.signal,headers:apiHeaders()});
    let data:any={};
    try{data=await response.json()}catch{throw new Error(`La API respondió con contenido no JSON (HTTP ${response.status}).`)}
    return {response,data};
@@ -167,11 +176,24 @@ export default function Home(){
   if(!paperEnabled){setNotice("Paper trading está deshabilitado en la demo pública. Ejecuta localmente o espera la integración de cuentas seguras.");return;}
   setNotice("Validando precio y riesgo...");
   try{
-   const r=await fetch(API+"/paper/orders",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({symbol,side,quantity:Number(qty),reference_price:1,currency:"USD",note:"Orden paper desde dashboard"})});
+   const r=await fetch(API+"/paper/orders",{method:"POST",headers:apiHeaders({"Content-Type":"application/json"}),body:JSON.stringify({symbol,side,quantity:Number(qty),reference_price:1,currency:"USD",note:"Orden paper desde dashboard"})});
    const d=await r.json();if(!r.ok)throw new Error(d.detail||"Orden rechazada");
    setNotice(`Orden simulada ${d.side} ${d.quantity} ${d.symbol} a ${d.reference_price} ${d.currency}`);
    await load();
   }catch(e:any){setNotice(e.message)}
+ }
+ async function addCapital(){
+  if(!paperEnabled){setNotice("Paper trading continúa deshabilitado en Render.");return;}
+  const amount=Number(fundAmount);
+  if(!Number.isFinite(amount)||amount<=0){setNotice("El capital simulado debe ser mayor que cero.");return;}
+  setNotice("Registrando capital simulado...");
+  try{
+   const response=await fetch(API+"/paper/account/capital",{method:"POST",headers:apiHeaders({"Content-Type":"application/json"}),body:JSON.stringify({amount,currency:fundCurrency,note:"Capital simulado añadido desde TORO BRAVO"})});
+   const data=await response.json();
+   if(!response.ok)throw new Error(data.detail||"No se pudo registrar el capital");
+   setAccount(data);setAccountError("");
+   setNotice(`Capital simulado añadido: ${amount.toLocaleString("es-MX")} ${fundCurrency}. No se realizó conversión de divisa.`);
+  }catch(e:any){setNotice(e.message||"No se pudo registrar el capital");}
  }
  return <main className="app">
   <aside className="sidebar"><div className="logo">TORO <b>BRAVO</b></div><div className="tag">INVESTMENT INTELLIGENCE</div>
@@ -301,12 +323,16 @@ export default function Home(){
    </section>
    <div className="twocol">
     <section className="panel"><h2>Paper Trading</h2><p>Orden simulada al último precio validado por el backend.</p>
+     <div className="filters"><label>Capital simulado adicional<input type="number" min="0.01" step="any" value={fundAmount} onChange={e=>setFundAmount(e.target.value)}/></label><label>Moneda de la cartera<select value={fundCurrency} onChange={e=>setFundCurrency(e.target.value)}><option value="MXN">MXN</option><option value="USD">USD</option><option value="USDT">USDT</option></select></label></div>
+     <button onClick={addCapital} disabled={!paperEnabled}>Agregar capital a la cartera</button>
+     <p className="sub">Cada moneda mantiene su propio saldo. No se convierten MXN, USD y USDT automáticamente.</p>
      <label>Símbolo<input value={symbol} onChange={e=>setSymbol(e.target.value.toUpperCase())}/></label>
      <div className="filters"><label>Operación<select value={side} onChange={e=>setSide(e.target.value)}><option>BUY</option><option>SELL</option></select></label><label>Cantidad<input type="number" min="0.000001" step="any" value={qty} onChange={e=>setQty(e.target.value)}/></label></div>
      <button onClick={order} disabled={!paperEnabled}>Enviar orden simulada</button>
      {!paperEnabled&&<p className="sub">Escritura deshabilitada en la demo pública hasta conectar autenticación y portafolios individuales.</p>}
     </section>
     <section className="panel"><h2>Posiciones simuladas</h2>{account?.positions?.length?account.positions.map((p:any)=><div className="position" key={p.symbol}><b>{p.symbol}</b><span>{p.quantity} unidades</span><span>Costo medio {p.average_cost.toFixed(2)} {p.currency}</span></div>):<p>Sin posiciones abiertas.</p>}
+     <p className="sub">Carteras: {account?.cash_balances?.length?account.cash_balances.map((wallet:any)=>`${Number(wallet.available_cash).toLocaleString("es-MX",{maximumFractionDigits:2})} ${wallet.currency}`).join(" · "):"Sin saldos cargados"}</p>
      <p className="sub">Órdenes registradas: {account?.orders?.length??0}</p>
     </section>
    </div>
