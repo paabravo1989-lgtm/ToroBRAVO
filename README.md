@@ -106,3 +106,12 @@ Consulta [ROADMAP.md](ROADMAP.md), [ARCHITECTURE.md](ARCHITECTURE.md) y [PROJECT
 Configuración operativa: consulta `.env.example` y [docs/OBSERVABILIDAD_DATOS.md](docs/OBSERVABILIDAD_DATOS.md).
 
 **Persistencia cloud:** SQLite permanece como ledger local de desarrollo. En Render Free el filesystem es efímero y el ledger puede perderse al reiniciar, desplegar o apagar el servicio. No habilitar escritura pública. Postgres es la solución recomendada, pendiente de aprobación e implementación separada.
+
+
+## Acceso privado y paper trading persistente con Supabase
+
+La aplicación web usa Supabase Auth con enlace mágico y no permite registros desde el dashboard (shouldCreateUser: false). El backend valida cada bearer token contra Supabase Auth y exige que el UUID coincida con PAPER_ALLOWED_USER_ID. El ledger reside en PostgreSQL/Supabase y usa el token del usuario en cada RPC: no se requiere ni se acepta una clave service-role.
+
+El nuevo ledger mantiene carteras separadas en MXN, USD y USDT, registra aportaciones simuladas, y ejecuta órdenes en una transacción PostgreSQL que bloquea la cuenta para evitar doble gasto o sobreventa. No convierte divisas automáticamente. La primera cartera inicia con 100,000 MXN virtuales; se pueden agregar saldos separados en USD o USDT.
+
+Antes de habilitarlo, sigue docs/PAPER_TRADING_SUPABASE_SETUP.md. PAPER_TRADING_ENABLED debe permanecer false hasta aplicar la migración, crear el único usuario, activar su claim app_metadata.paper_trading_enabled=true y configurar los UUID/variables de Render. Las escrituras públicas no se habilitan automáticamente al desplegar este cambio.
