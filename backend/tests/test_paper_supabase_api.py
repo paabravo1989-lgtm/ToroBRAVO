@@ -9,7 +9,10 @@ from app.paper_store import PaperStoreError, PaperPrincipal
 
 
 @pytest.fixture
-def client():
+def client(monkeypatch):
+    monkeypatch.setenv("SUPABASE_URL", "https://project.supabase.co")
+    monkeypatch.setenv("SUPABASE_PUBLISHABLE_KEY", "sb_publishable_test")
+    monkeypatch.setenv("PAPER_ALLOWED_USER_ID", "owner-user-id")
     return TestClient(main.app)
 
 
