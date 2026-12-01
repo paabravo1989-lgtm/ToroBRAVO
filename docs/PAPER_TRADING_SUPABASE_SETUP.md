@@ -8,7 +8,11 @@ Después de revisar y aprobar el PR, aplica:
 
 `supabase/migrations/20261201120000_paper_trading_single_user.sql`
 
-en el proyecto Supabase `TORO-BRAVO-INTELLIGENCE` (`uzstsecpbkvjtmuesbvi`). La migración crea el ledger, wallets separados por moneda, eventos de capital y órdenes, con RLS. Las funciones RPC son SECURITY INVOKER: operan con el JWT del usuario y no usan service role.
+en el proyecto Supabase `TORO-BRAVO-INTELLIGENCE` (`uzstsecpbkvjtmuesbvi`). La migración crea el ledger, wallets separados por moneda, eventos de capital y órdenes, con RLS. Los RPC públicos son SECURITY INVOKER y operan con el JWT del usuario. Las escrituras se delegan en helpers SECURITY DEFINER de un esquema privado no expuesto en la Data API; estos helpers verifican auth.uid() y el claim administrado app_metadata.paper_trading_enabled. Las tablas son de solo lectura para el navegador: no se conceden permisos directos de INSERT/UPDATE.
+
+
+
+**Importante:** confirma en Supabase Dashboard > Settings > API > Data API que el esquema `private` no está entre los esquemas expuestos. Mantén `public` como esquema de API. El backend invoca únicamente los RPC de `public`; los helpers de escritura del esquema `private` no deben publicarse directamente.
 
 Verifica en Table Editor que aparezcan:
 - `paper_accounts`
