@@ -13,6 +13,12 @@ services:
         value: 3.12.11
       - key: CORS_ORIGINS
         value: https://toro-bravo-dashboard.onrender.com
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_PUBLISHABLE_KEY
+        sync: false
+      - key: PAPER_ALLOWED_USER_ID
+        sync: false
       - key: PAPER_TRADING_ENABLED
         value: "false"
       - key: MARKET_CLIENT_ATTEMPT_TIMEOUT_SECONDS
@@ -47,5 +53,9 @@ services:
           type: web
           name: toro-bravo-api
           envVarKey: RENDER_EXTERNAL_URL
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY
+        sync: false
       - key: NEXT_PUBLIC_HEALTH_STARTUP_TIMEOUT_MS
         value: "90000"
