@@ -20,6 +20,22 @@ def _last_num(series):
     except Exception:
         return None
 
+def _extract_fundamental_ratios(info: dict) -> dict[str, float | None]:
+    """Map Yahoo Finance profitability ratios without conflating ROA and ROIC."""
+    def ratio(key: str) -> float | None:
+        value = info.get(key)
+        try:
+            return float(value) if value is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    return {
+        "revenue_growth": ratio("revenueGrowth"),
+        "roe": ratio("returnOnEquity"),
+        "roa": ratio("returnOnAssets"),
+        "roic": ratio("returnOnInvestedCapital"),
+    }
+
 def _fetch_crypto_snapshot(inst) -> MarketSnapshot:
     """Build the crypto scanner snapshot from the configured public exchange source."""
     frames, provider, pair = fetch_crypto_frames(inst.symbol)
@@ -157,10 +173,7 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
             "timestamp": datetime.now(timezone.utc).isoformat(),
         }, ensure_ascii=False))
         info = {}
-    def ratio(key):
-        v = info.get(key)
-        try: return float(v) if v is not None else None
-        except (TypeError, ValueError): return None
+    fundamentals = _extract_fundamental_ratios(info)
     asof = close.index[-1]
     if getattr(asof, "tzinfo", None) is None:
         asof = asof.tz_localize("UTC")
@@ -173,8 +186,11 @@ def _fetch_snapshot_uncached(symbol: str) -> MarketSnapshot:
         change_pct=((price/prev)-1)*100 if prev else None,
         ema20=ema20, ema50=ema50, sma200=sma200, rsi14=rsi,
         relative_volume=relvol, atr_pct=atr_pct,
-        revenue_growth=ratio("revenueGrowth"), roe=ratio("returnOnEquity"),
-        roic=ratio("returnOnAssets"), fcf_yield=None,
+        revenue_growth=fundamentals["revenue_growth"],
+        roe=fundamentals["roe"],
+        roa=fundamentals["roa"],
+        roic=fundamentals["roic"],
+        fcf_yield=None,
         pe=ratio("trailingPE"), market_cap=ratio("marketCap"),
         provider="Yahoo Finance via yfinance", as_of=asof.to_pydatetime(), is_demo=False
     )
